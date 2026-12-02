@@ -45,6 +45,7 @@
     "embla-carousel-react": "^8.6.0",
     "firebase": "^11.9.1",
     "genkit": "^1.16.1",
+    "genkitx-openai": "^0.30.0",
     "lucide-react": "^0.475.0",
     "mongoose": "^9.3.2",
     "next": "^15.5.12",

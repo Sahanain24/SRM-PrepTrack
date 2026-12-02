@@ -30,8 +30,15 @@ const ROLES = [
   { value: 'admin',       label: 'Administrator' },
 ];
 
+const HOD_DEPARTMENTS = ['Computer Science', 'CDC', 'Commerce', 'Management'];
+const HOD_DEPT_EMAILS: Record<string, string> = {
+  'Computer Science': 'hodcs@srmist.edu.in',
+  'CDC':              'hodcdc@srmist.edu.in',
+  'Commerce':         'hod.commerce@srmist.edu.in',
+  'Management':       'hod.mgmt@srmist.edu.in',
+};
+
 const ROLE_EMAILS: Record<string, string> = {
-  hod:          'hod@srmist.edu.in',
   dean:         'dean@srmist.edu.in',
   deputy_dean:  'deputydean@srmist.edu.in',
   pro_vc:       'provc@srmist.edu.in',
@@ -352,7 +359,7 @@ export default function StaffManagementPage() {
                 type="email"
                 placeholder="anitha.rao@srmist.edu.in"
                 value={newStaff.email}
-                readOnly={!!ROLE_EMAILS[newStaff.role]}
+                readOnly={!!ROLE_EMAILS[newStaff.role] && newStaff.role !== 'hod'}
                 onChange={e => setNewStaff(p => ({ ...p, email: e.target.value.toLowerCase() }))}
                 className={`rounded-xl ${ROLE_EMAILS[newStaff.role] ? 'bg-slate-50 text-slate-500 cursor-not-allowed' : ''}`}
               />
@@ -366,7 +373,11 @@ export default function StaffManagementPage() {
                 value={newStaff.role}
                 onChange={e => {
                   const role = e.target.value;
-                  setNewStaff(p => ({ ...p, role, email: ROLE_EMAILS[role] ?? p.email }));
+                  setNewStaff(p => ({
+                    ...p, role,
+                    email: ROLE_EMAILS[role] ?? (role === 'hod' ? '' : p.email),
+                    department: role !== 'hod' ? p.department : '',
+                  }));
                 }}
                 className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
               >
@@ -374,13 +385,27 @@ export default function StaffManagementPage() {
               </select>
             </div>
             <div className="space-y-1">
-              <Label className="text-xs">Department</Label>
-              <Input
-                placeholder="Computer Science"
-                value={newStaff.department}
-                onChange={e => setNewStaff(p => ({ ...p, department: e.target.value }))}
-                className="rounded-xl"
-              />
+              <Label className="text-xs">Department {newStaff.role === 'hod' && <span className="text-red-500">*</span>}</Label>
+              {newStaff.role === 'hod' ? (
+                <select
+                  value={newStaff.department}
+                  onChange={e => {
+                    const dept = e.target.value;
+                    setNewStaff(p => ({ ...p, department: dept, email: HOD_DEPT_EMAILS[dept] ?? p.email }));
+                  }}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                >
+                  <option value="">Select department…</option>
+                  {HOD_DEPARTMENTS.map(d => <option key={d} value={d}>{d}</option>)}
+                </select>
+              ) : (
+                <Input
+                  placeholder="e.g. Computer Science"
+                  value={newStaff.department}
+                  onChange={e => setNewStaff(p => ({ ...p, department: e.target.value }))}
+                  className="rounded-xl"
+                />
+              )}
             </div>
           </div>
           <DialogFooter>

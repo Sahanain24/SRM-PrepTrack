@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, useRef } from 'react';
+import { useEffect, useState, useRef, useCallback } from 'react';
 import * as XLSX from 'xlsx';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -20,9 +20,13 @@ import {
   Send, Search, Users, BarChart2,
   ChevronRight, Eye,
   Download, FileSpreadsheet, Code2, Loader2, Filter, X,
-  LineChart, TrendingUp, AlertTriangle,
+  LineChart, TrendingUp, AlertTriangle, Mic, Brain, Trophy,
 } from 'lucide-react';
 import { AITestComparison } from '@/components/dashboard/AITestComparison';
+import {
+  BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip,
+  PieChart, Pie, Cell, ResponsiveContainer,
+} from 'recharts';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 interface AptitudeAttempt {
@@ -37,6 +41,78 @@ function fmt(s: number) {
 }
 function pctColor(p: number) {
   return p >= 80 ? 'text-green-600' : p >= 60 ? 'text-yellow-600' : 'text-red-500';
+}
+function pctHex(p: number) {
+  return p >= 70 ? '#10b981' : p >= 50 ? '#f59e0b' : '#ef4444';
+}
+
+interface DrillData {
+  title: string;
+  subtitle?: string;
+  columns: string[];
+  rows: (string | number)[][];
+}
+
+function DrillModal({ data, onClose }: { data: DrillData; onClose: () => void }) {
+  const downloadXlsx = () => {
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.aoa_to_sheet([data.columns, ...data.rows]);
+    ws['!cols'] = data.columns.map(() => ({ wch: 20 }));
+    XLSX.utils.book_append_sheet(wb, ws, 'Report');
+    XLSX.writeFile(wb, `${data.title.replace(/[^a-zA-Z0-9 ]/g, '').trim()}_${format(new Date(), 'yyyy-MM-dd')}.xlsx`);
+  };
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+      <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={onClose} />
+      <div className="relative bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[80vh] flex flex-col">
+        <div className="flex items-start justify-between p-5 border-b border-slate-100">
+          <div>
+            <h2 className="text-base font-bold text-slate-900">{data.title}</h2>
+            {data.subtitle && <p className="text-xs text-slate-500 mt-0.5">{data.subtitle}</p>}
+          </div>
+          <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 transition-colors">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        <div className="overflow-auto flex-1 p-5">
+          {data.rows.length === 0
+            ? <p className="text-slate-400 text-sm text-center py-8">No detailed records available.</p>
+            : (
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200">
+                    {data.columns.map(c => (
+                      <th key={c} className="text-left py-2 px-3 font-semibold text-slate-500">{c}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.rows.map((row, i) => (
+                    <tr key={i} className={`border-b border-slate-50 ${i % 2 === 0 ? '' : 'bg-slate-50/50'}`}>
+                      {row.map((cell, j) => (
+                        <td key={j} className="py-2 px-3 text-slate-700">{cell}</td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+        </div>
+        <div className="px-5 py-3 border-t border-slate-100 flex justify-between items-center">
+          <span className="text-xs text-slate-400">{data.rows.length} record{data.rows.length !== 1 ? 's' : ''}</span>
+          <div className="flex items-center gap-2">
+            {data.rows.length > 0 && (
+              <Button size="sm" onClick={downloadXlsx}
+                className="bg-green-600 hover:bg-green-700 text-white rounded-xl flex items-center gap-1.5">
+                <Download className="h-3.5 w-3.5" /> Download Report
+              </Button>
+            )}
+            <Button size="sm" variant="outline" onClick={onClose} className="rounded-xl">Close</Button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 // ── Excel helpers ─────────────────────────────────────────────────────────────
@@ -106,7 +182,7 @@ function downloadClassReport(students: any[], aptAttempts: AptitudeAttempt[], ex
   setColWidths(ws1, [4, 22, 14, 12, 6, 10, 14, 16, 16, 18, 16, 16, 20]);
   XLSX.utils.book_append_sheet(wb, ws1, 'Class Overview');
 
-  // Sheet 2: AI Test Results
+  // Sheet 2: Technical Test Results
   if (examResults.length > 0) {
     const examRows: any[][] = [
       ['Student Name', 'Roll Number', 'Exam Title', 'Subject', 'Score', 'Total', 'Percentage (%)', 'Time Taken', 'Date'],
@@ -121,7 +197,7 @@ function downloadClassReport(students: any[], aptAttempts: AptitudeAttempt[], ex
     });
     const ws2 = XLSX.utils.aoa_to_sheet(examRows);
     setColWidths(ws2, [22, 14, 30, 20, 8, 8, 16, 12, 14]);
-    XLSX.utils.book_append_sheet(wb, ws2, 'AI Test Results');
+    XLSX.utils.book_append_sheet(wb, ws2, 'Technical Test Results');
   }
 
   // Sheet 3: Aptitude Results
@@ -182,10 +258,10 @@ function downloadStudentReport(student: any, aptAttempts: AptitudeAttempt[], exa
   setColWidths(ws1, [28, 30, 30]);
   XLSX.utils.book_append_sheet(wb, ws1, 'Summary');
 
-  // Sheet 2: AI Test Results
+  // Sheet 2: Technical Test Results
   if (selExam.length > 0) {
     const examRows: any[][] = [
-      [`AI Test Results — ${student.name}`],
+      [`Technical Test Results — ${student.name}`],
       [],
       ['Exam Title', 'Subject', 'Score', 'Total', 'Percentage (%)', 'Time Taken', 'Date'],
     ];
@@ -198,7 +274,7 @@ function downloadStudentReport(student: any, aptAttempts: AptitudeAttempt[], exa
     });
     const wsExam = XLSX.utils.aoa_to_sheet(examRows);
     setColWidths(wsExam, [32, 20, 8, 8, 16, 12, 14]);
-    XLSX.utils.book_append_sheet(wb, wsExam, 'AI Test Results');
+    XLSX.utils.book_append_sheet(wb, wsExam, 'Technical Test Results');
   }
 
   // Sheet 3: Aptitude Attempts with question-level detail
@@ -246,7 +322,7 @@ export default function TeacherDashboard() {
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const [students, setStudents]               = useState<any[]>([]);
-  const [aptAttempts, setAptAttempts]         = useState<AptitudeAttempt[]>([]);
+  const [rawAptAttempts, setAptAttempts]      = useState<AptitudeAttempt[]>([]);
   const [searchQuery, setSearchQuery]         = useState('');
   const [filterProgram, setFilterProgram]     = useState('');
   const [filterYear, setFilterYear]           = useState('');
@@ -255,16 +331,23 @@ export default function TeacherDashboard() {
   const [feedbackMsg, setFeedbackMsg]         = useState('');
   const [sendingFb, setSendingFb]             = useState(false);
   const [downloading, setDownloading]         = useState(false);
-  const [codingTests, setCodingTests]         = useState<any[]>([]);
-  const [codingResults, setCodingResults]     = useState<Record<string, any[]>>({});
+  const [codingTests, setCodingTests]         = useState<any[]>([]);   // this teacher's own tests (Coding Tests tab)
+  const [publishedTestIds, setPublishedTestIds] = useState<string[]>([]);
+  const [rawCodingSubs, setRawCodingSubs]     = useState<any[]>([]);   // submissions of own + published tests, tagged with testTitle
   const [codingLoading, setCodingLoading]     = useState(true);
   const [studentsLoading, setStudentsLoading] = useState(true);
   const [expandedTestId, setExpandedTestId]   = useState<string | null>(null);
-  const [perf, setPerf]                       = useState<any>(null);
-  const [examResults, setExamResults]         = useState<any[]>([]);
-  const [skillGapLoading, setSkillGapLoading] = useState(true);
+  const [rawExamResults, setExamResults]      = useState<any[]>([]);
+  const [examLoading, setExamLoading]         = useState(true);
+  const [rawCommHistory, setCommHistory]      = useState<any[]>([]);
+  const [commLoading, setCommLoading]         = useState(true);
+  const [chartsMounted, setChartsMounted]     = useState(false);
+  const [drill, setDrill]                     = useState<DrillData | null>(null);
+  const openDrill = useCallback((data: DrillData) => setDrill(data), []);
 
   // ── Load ──────────────────────────────────────────────────────────────────
+  useEffect(() => { setChartsMounted(true); }, []);
+
   useEffect(() => {
     // Students
     (async () => {
@@ -293,42 +376,49 @@ export default function TeacherDashboard() {
         const data = await res.json();
         setExamResults(Array.isArray(data) ? data : []);
       } catch (e) { console.error('Failed to load exam results:', e); }
-      finally { setSkillGapLoading(false); }
+      finally { setExamLoading(false); }
     })();
 
-    // Coding tests
+    // Coding tests: this teacher's own tests (Coding Tests tab) + all published tests
+    // (analytics — same scope as every other pillar and as the Dean dashboard)
     (async () => {
       try {
         setCodingLoading(true);
         const teacher   = getCurrentUser() as any;
         const teacherId = teacher?._id || teacher?.id;
-        if (!teacherId) return;
-        const res  = await fetch(`/api/coding-tests?teacherId=${teacherId}`);
-        const data = await res.json();
-        const tests = Array.isArray(data) ? data : [];
-        setCodingTests(tests);
-        const resultsMap: Record<string, any[]> = {};
-        await Promise.all(tests.map(async (t: any) => {
+        const [own, published] = await Promise.all([
+          teacherId ? fetch(`/api/coding-tests?teacherId=${teacherId}`).then(r => r.json()) : Promise.resolve([]),
+          fetch('/api/coding-tests').then(r => r.json()),
+        ]);
+        const ownTests: any[] = Array.isArray(own) ? own : [];
+        const pubTests: any[] = Array.isArray(published) ? published : [];
+        setCodingTests(ownTests);
+        setPublishedTestIds(pubTests.map(t => String(t._id)));
+        const uniqueTests = new Map([...pubTests, ...ownTests].map(t => [String(t._id), t]));
+        const subs = (await Promise.all([...uniqueTests.values()].map(async (t: any) => {
           const r    = await fetch(`/api/coding-tests/${t._id}/results`);
-          const subs = await r.json();
-          resultsMap[t._id] = Array.isArray(subs) ? subs : [];
-        }));
-        setCodingResults(resultsMap);
+          const list = await r.json();
+          return Array.isArray(list) ? list.map((s: any) => ({ ...s, testTitle: t.title })) : [];
+        }))).flat();
+        setRawCodingSubs(subs);
       } catch (e) { console.error(e); }
       finally { setCodingLoading(false); }
     })();
 
-    // Performance analytics
+    // Communication history (speech practice)
     (async () => {
       try {
-        const teacher   = getCurrentUser() as any;
-        const teacherId = teacher?._id || teacher?.id;
-        const url = teacherId
-          ? `/api/analytics/performance?teacherId=${teacherId}`
-          : '/api/analytics/performance';
-        const res = await fetch(url);
-        if (res.ok) setPerf(await res.json());
-      } catch (e) { console.error(e); }
+        setCommLoading(true);
+        const res = await fetch('/api/communication-history');
+        const data = await res.json();
+        console.log('[SpeechLab] raw API response:', JSON.stringify(data).slice(0, 800));
+        console.log('[SpeechLab] count:', Array.isArray(data) ? data.length : 'NOT ARRAY', 'status:', res.status);
+        if (Array.isArray(data) && data.length > 0) {
+          console.log('[SpeechLab] first record:', JSON.stringify(data[0]).slice(0, 300));
+        }
+        setCommHistory(Array.isArray(data) ? data : []);
+      } catch (e) { console.error('Failed to load communication history:', e); }
+      finally { setCommLoading(false); }
     })();
   }, []);
 
@@ -337,10 +427,23 @@ export default function TeacherDashboard() {
   const years    = [...new Set(students.map(s => String(s.year)).filter(Boolean))].sort();
   const sections = [...new Set(students.map(s => s.section).filter(Boolean))].sort();
 
-  // Class average score from local data (avoids API scoping issues)
-  const classAvgScore = aptAttempts.length
-    ? Math.round(aptAttempts.reduce((sum, a) => sum + (a.percentage || 0), 0) / aptAttempts.length)
-    : null;
+  // Every pillar is scoped to the same set — active students, matched by id — so the figures
+  // tally with "Total Students", with each other, and with the Dean dashboard.
+  const idOf = (v: any): string => String(v?._id ?? v ?? '');
+  const studentById   = new Map<string, any>(students.map(s => [idOf(s._id || s.id), s]));
+  const aptAttempts   = rawAptAttempts.filter((r: any) => studentById.has(idOf(r.userId)));
+  const examResults   = rawExamResults.filter((r: any) => studentById.has(idOf(r.userId)));
+  const commHistory   = rawCommHistory.filter((h: any) => studentById.has(idOf(h.userId)));
+  const publishedSet  = new Set(publishedTestIds);
+  const allCodingSubs = rawCodingSubs.filter((r: any) =>
+    r.totalMarks > 0 && publishedSet.has(idOf(r.testId)) && studentById.has(idOf(r.studentId)));
+  const subsForTest   = (testId: any) => rawCodingSubs.filter((r: any) => idOf(r.testId) === idOf(testId));
+  const skillGapLoading = examLoading || studentsLoading || codingLoading || commLoading;
+
+  const avgOf = (vals: number[]) => vals.length ? Math.round(vals.reduce((a, v) => a + v, 0) / vals.length) : 0;
+  const codingPct = (r: any) => r.totalMarks > 0 ? (r.obtainedMarks / r.totalMarks) * 100 : 0;
+
+  const classAvgScore = aptAttempts.length ? avgOf(aptAttempts.map(a => a.percentage || 0)) : null;
 
   const filtered = students.filter(s => {
     const q = searchQuery.toLowerCase();
@@ -357,17 +460,14 @@ export default function TeacherDashboard() {
 
   const codingTestGaps = (() => {
     const map = new Map<string, { total: number; sum: number; weak: { name: string; roll: string }[] }>();
-    codingTests.forEach(t => {
-      const subs = codingResults[t._id] || [];
-      subs.forEach((r: any) => {
-        const pct = r.totalMarks > 0 ? Math.round((r.obtainedMarks / r.totalMarks) * 100) : 0;
-        const entry = map.get(t.title) ?? { total: 0, sum: 0, weak: [] };
-        entry.total += 1;
-        entry.sum   += pct;
-        if (pct < 60 && r.studentName && !entry.weak.find(w => w.name === r.studentName))
-          entry.weak.push({ name: r.studentName, roll: r.rollNumber || '' });
-        map.set(t.title, entry);
-      });
+    allCodingSubs.forEach((r: any) => {
+      const pct = codingPct(r);
+      const entry = map.get(r.testTitle) ?? { total: 0, sum: 0, weak: [] };
+      entry.total += 1;
+      entry.sum   += pct;
+      if (pct < 60 && r.studentName && !entry.weak.find(w => w.name === r.studentName))
+        entry.weak.push({ name: r.studentName, roll: r.rollNumber || '' });
+      map.set(r.testTitle, entry);
     });
     return Array.from(map.entries())
       .map(([title, d]) => ({ subject: title, avg: Math.round(d.sum / d.total), attempts: d.total, weak: d.weak }))
@@ -389,6 +489,139 @@ export default function TeacherDashboard() {
       .map(([subject, d]) => ({ subject, avg: Math.round(d.sum / d.total), attempts: d.total, weak: d.weak }))
       .sort((a, b) => a.avg - b.avg);
   })();
+
+  // ── Aptitude Category Gaps ────────────────────────────────────────────────
+  const APT_CATS: Record<string, string[]> = {
+    Quantitative: ['Time & Work','Time, Speed & Distance','Pipes & Cisterns','Profit & Loss','Percentages','Ratio & Proportion','Simple & Compound Interest','Averages','Number Systems','Permutation & Combination','Probability'],
+    Logical:      ['Blood Relations','Seating Arrangements','Syllogisms','Coding & Decoding','Direction Sense','Number Series','Analogies','Statement & Conclusion','Puzzles','Input-Output'],
+    Verbal:       ['Reading Comprehension','Sentence Completion','Error Spotting','Para Jumbles','Synonyms & Antonyms','Idioms & Phrases','Cloze Test','Fill in the Blanks'],
+    'Data Interpretation': ['Bar Charts','Pie Charts','Line Graphs','Tables & Caselets'],
+  };
+  const aptTopicToCat = new Map<string, string>();
+  Object.entries(APT_CATS).forEach(([cat, topics]) => topics.forEach(t => aptTopicToCat.set(t, cat)));
+
+  const aptCategoryGaps = (() => {
+    const map = new Map<string, { sum: number; count: number; weak: { name: string; roll: string }[] }>();
+    aptAttempts.forEach(r => {
+      const cat = aptTopicToCat.get(r.topic) || 'Other';
+      const entry = map.get(cat) ?? { sum: 0, count: 0, weak: [] };
+      entry.sum += r.percentage || 0; entry.count += 1;
+      if ((r.percentage || 0) < 60 && r.userName && !entry.weak.find(w => w.name === r.userName))
+        entry.weak.push({ name: r.userName, roll: rollByName.get(r.userName) || '' });
+      map.set(cat, entry);
+    });
+    return Array.from(map.entries())
+      .map(([cat, d]) => ({ subject: cat, avg: Math.round(d.sum / d.count), attempts: d.count, weak: d.weak }))
+      .sort((a, b) => a.avg - b.avg);
+  })();
+
+  // ── Test Analysis KPIs ────────────────────────────────────────────────────
+  const techAvgAll    = avgOf(examResults.map(r => r.percentage || 0));
+  const aptAvgAll     = avgOf(aptAttempts.map(r => r.percentage || 0));
+  const codingAvgAll  = avgOf(allCodingSubs.map(codingPct));
+
+  // ── Speech Lab Derivations ────────────────────────────────────────────────
+  // Latest scored attempt per student; missing scores stay null so they never skew averages
+  const speechByStudent = (() => {
+    const map = new Map<string, any>();
+    const sorted = [...commHistory].sort((a: any, b: any) =>
+      new Date(a.date || a.createdAt || 0).getTime() - new Date(b.date || b.createdAt || 0).getTime()
+    );
+    sorted.forEach((h: any) => {
+      if (h.clarityScore == null && h.overallScore == null) return;
+      const userId = idOf(h.userId);
+      const stu = studentById.get(userId) || {};
+      const existing = map.get(userId);
+      map.set(userId, {
+        userId,
+        name:             stu.name       || h.userId?.name       || '—',
+        roll:             stu.rollNumber || h.userId?.rollNumber || '—',
+        batch:            stu.batch      || 'Unknown',
+        attempts:         (existing?.attempts ?? 0) + 1,
+        recentClarity:    h.clarityScore    ?? null,
+        recentGrammar:    h.grammarScore    ?? null,
+        recentConfidence: h.confidenceScore ?? null,
+        recentOverall:    h.overallScore    ?? null,
+        recentDate:       h.date || h.createdAt || '',
+        recentPrompt:     h.prompt || '',
+      });
+    });
+    return Array.from(map.values()).sort((a, b) =>
+      new Date(b.recentDate).getTime() - new Date(a.recentDate).getTime()
+    );
+  })();
+  const speechScored = speechByStudent.filter(s => s.recentOverall != null);
+  const speechAvgOf = (key: 'recentOverall' | 'recentClarity' | 'recentGrammar' | 'recentConfidence') =>
+    avgOf(speechByStudent.map(s => s[key]).filter((v: any) => v != null));
+
+  // ── Speech by batch (lowest first) ──
+  const speechByBatch = (() => {
+    const map = new Map<string, { sum: number; count: number }>();
+    speechScored.forEach(s => {
+      const e = map.get(s.batch) ?? { sum: 0, count: 0 };
+      e.sum += s.recentOverall; e.count += 1;
+      map.set(s.batch, e);
+    });
+    return Array.from(map.entries())
+      .map(([batch, d]) => ({ batch, avg: Math.round(d.sum / d.count), count: d.count }))
+      .sort((a, b) => a.avg - b.avg);
+  })();
+
+  // ── Drill-down column/row helpers ────────────────────────────────────────
+  const EXAM_COLS   = ['#', 'Name', 'Roll No', 'Subject', 'Marks', 'Total', '%', 'Date'];
+  const examRow = (r: any, idx: number) => [
+    idx + 1,
+    r.userName || '—',
+    studentById.get(idOf(r.userId))?.rollNumber || r.rollNumber || '—',
+    r.subjectName || r.courseName || '—',
+    r.score ?? '—',
+    r.total ?? '—',
+    `${Math.round(r.percentage || 0)}%`,
+    r.date ? format(new Date(r.date), 'dd/MM/yyyy') : '—',
+  ];
+
+  const APT_COLS = ['#', 'Name', 'Roll No', 'Topic', 'Category', 'Score', 'Total', '%', 'Date'];
+  const aptRow = (r: any, idx: number) => [
+    idx + 1,
+    r.userName || '—',
+    studentById.get(idOf(r.userId))?.rollNumber || '—',
+    r.topic || '—',
+    aptTopicToCat.get(r.topic) || 'Other',
+    r.score ?? '—',
+    r.total ?? '—',
+    `${Math.round(r.percentage || 0)}%`,
+    r.date ? format(new Date(r.date), 'dd/MM/yyyy') : '—',
+  ];
+
+  const CODING_COLS = ['#', 'Name', 'Roll No', 'Test', 'Marks', 'Total', '%'];
+  const codingRow = (r: any, idx: number) => {
+    const pct = Math.round(codingPct(r));
+    return [
+      idx + 1,
+      r.studentName || '—',
+      studentById.get(idOf(r.studentId))?.rollNumber || r.rollNumber || '—',
+      r.testTitle || '—',
+      r.obtainedMarks ?? '—',
+      r.totalMarks ?? '—',
+      `${pct}%`,
+    ];
+  };
+
+  const SPEECH_COLS = ['#', 'Name', 'Roll No', 'Attempts', 'Clarity /10', 'Grammar /10', 'Confidence /10', 'Overall /100', 'Last Practice'];
+  const speechRow = (s: any, idx: number) => [
+    idx + 1,
+    s.name,
+    s.roll || '—',
+    s.attempts,
+    s.recentClarity ?? '—',
+    s.recentGrammar ?? '—',
+    s.recentConfidence ?? '—',
+    s.recentOverall ?? '—',
+    s.recentDate ? format(new Date(s.recentDate), 'dd/MM/yyyy') : '—',
+  ];
+
+  const examsBySubject = (subj: string) => examResults.filter(r => (r.subjectName || r.courseName || 'Unknown') === subj);
+  const codingByTest   = (title: string) => allCodingSubs.filter(r => r.testTitle === title);
 
   // ── Download handlers ─────────────────────────────────────────────────────
   const handleDownloadClass = async () => {
@@ -448,6 +681,7 @@ export default function TeacherDashboard() {
   // ── Render ────────────────────────────────────────────────────────────────
   return (
     <div className="space-y-4 pb-6">
+      {drill && <DrillModal data={drill} onClose={() => setDrill(null)} />}
 
       {/* ── Header ── */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
@@ -475,12 +709,12 @@ export default function TeacherDashboard() {
           },
           {
             label: 'Avg Aptitude Score',
-            value: classAvgScore !== null ? `${classAvgScore}%` : aptAttempts.length === 0 && perf !== null ? 'No data' : '…',
+            value: classAvgScore !== null ? `${classAvgScore}%` : studentsLoading ? '…' : 'No data',
             icon: TrendingUp, color: 'text-violet-600 bg-violet-50',
           },
           {
             label: 'Coding Submissions',
-            value: Object.values(codingResults).reduce((s, r) => s + r.length, 0),
+            value: codingLoading || studentsLoading ? '…' : allCodingSubs.length,
             icon: Code2, color: 'text-indigo-600 bg-indigo-50',
           },
         ].map(s => (
@@ -503,13 +737,19 @@ export default function TeacherDashboard() {
             <GraduationCap className="h-4 w-4" /> Class Overview
           </TabsTrigger>
           <TabsTrigger value="progress" className="flex items-center gap-1.5">
-            <LineChart className="h-4 w-4" /> AI Progress
+            <LineChart className="h-4 w-4" /> Technical Progress
           </TabsTrigger>
           <TabsTrigger value="coding" className="flex items-center gap-1.5">
             <Code2 className="h-4 w-4" /> Coding Tests
           </TabsTrigger>
+          <TabsTrigger value="testanalysis" className="flex items-center gap-1.5">
+            <Brain className="h-4 w-4" /> Test Analysis
+          </TabsTrigger>
           <TabsTrigger value="skillgap" className="flex items-center gap-1.5">
             <AlertTriangle className="h-4 w-4" /> Skill Gap
+          </TabsTrigger>
+          <TabsTrigger value="speechlab" className="flex items-center gap-1.5">
+            <Mic className="h-4 w-4" /> Speech Lab
           </TabsTrigger>
         </TabsList>
 
@@ -642,7 +882,7 @@ export default function TeacherDashboard() {
           </Card>
         </TabsContent>
 
-        {/* ── Tab 2: AI Progress ── */}
+        {/* ── Tab 2: Technical Progress ── */}
         <TabsContent value="progress">
           <AITestComparison />
         </TabsContent>
@@ -669,7 +909,7 @@ export default function TeacherDashboard() {
                 <div className="space-y-3">
                   {codingTests.map(t => {
                     const totalMarks = (t.problems || []).reduce((s: number, p: any) => s + (p.marks || 0), 0);
-                    const subs  = codingResults[t._id] || [];
+                    const subs  = subsForTest(t._id);
                     const isOpen = expandedTestId === t._id;
                     return (
                       <div key={t._id} className="border border-slate-200 rounded-xl overflow-hidden">
@@ -723,121 +963,636 @@ export default function TeacherDashboard() {
           </Card>
         </TabsContent>
 
-        {/* ── Tab 4: Skill Gap Analysis ── */}
-        <TabsContent value="skillgap">
+        {/* ── Tab 4: Test Analysis ── */}
+        <TabsContent value="testanalysis">
           <div className="space-y-4">
-            {skillGapLoading ? (
-              <div className="flex justify-center py-20"><Loader2 className="h-8 w-8 animate-spin text-violet-500" /></div>
-            ) : (
+            {/* 4-pillar KPI strip */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              {[
+                { label: 'Technical Avg',  value: techAvgAll,   count: examResults.length,    unit: 'attempts', color: 'bg-indigo-500',  icon: Trophy },
+                { label: 'Aptitude Avg',   value: aptAvgAll,    count: aptAttempts.length,    unit: 'attempts', color: 'bg-amber-500',   icon: Brain  },
+                { label: 'Coding Avg',     value: codingAvgAll, count: allCodingSubs.length,  unit: 'submissions', color: 'bg-emerald-500', icon: Code2  },
+                { label: 'Speech Avg',     value: speechAvgOf('recentOverall'),
+                  count: speechScored.length, unit: 'students', color: 'bg-violet-500', icon: Mic },
+              ].map(p => (
+                <Card key={p.label} className="border-slate-200 shadow-sm">
+                  <CardContent className="pt-4 pb-4 flex flex-col items-center text-center gap-1.5">
+                    <div className={`p-2 rounded-xl text-white ${p.color}`}><p.icon className="h-4 w-4" /></div>
+                    <p className="text-2xl font-black text-slate-900">{p.value}%</p>
+                    <p className="text-xs font-semibold text-slate-600">{p.label}</p>
+                    <p className="text-[10px] text-slate-400">{p.count} {p.unit}</p>
+                    <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden mt-1">
+                      <div className={`h-full rounded-full ${p.color}`} style={{ width: `${p.value}%` }} />
+                    </div>
+                  </CardContent>
+                </Card>
+              ))}
+            </div>
+
+            {/* Technical score distribution */}
+            <Card className="border-none shadow-lg">
+              <CardHeader className="pb-3">
+                <CardTitle className="font-headline flex items-center gap-2 text-base">
+                  <Trophy className="h-4 w-4 text-indigo-500" /> Technical — Score Distribution
+                </CardTitle>
+                <CardDescription className="text-xs">How exam attempts are distributed across score bands.</CardDescription>
+              </CardHeader>
+              <CardContent>
+                {examResults.length === 0
+                  ? <p className="text-sm text-muted-foreground text-center py-6">No technical exam results yet.</p>
+                  : (
+                    <div className="space-y-3">
+                      {[
+                        { label: 'Excellent (≥80%)', min: 80, max: 101, color: 'bg-green-500', text: 'text-green-700' },
+                        { label: 'Good (60–79%)',    min: 60, max: 80,  color: 'bg-indigo-500', text: 'text-indigo-700' },
+                        { label: 'Average (40–59%)', min: 40, max: 60,  color: 'bg-amber-400',  text: 'text-amber-700' },
+                        { label: 'Weak (<40%)',       min: 0,  max: 40,  color: 'bg-red-500',    text: 'text-red-600'   },
+                      ].map(b => {
+                        const count = examResults.filter(r=>(r.percentage||0)>=b.min&&(r.percentage||0)<b.max).length;
+                        const pct = examResults.length ? Math.round((count/examResults.length)*100) : 0;
+                        return (
+                          <div key={b.label} className="space-y-1">
+                            <div className="flex items-center justify-between text-xs">
+                              <span className={`font-semibold ${b.text}`}>{b.label}</span>
+                              <span className="text-slate-500">{count} attempt{count!==1?'s':''} ({pct}%)</span>
+                            </div>
+                            <div className="w-full bg-slate-100 rounded-full h-2">
+                              <div className={`${b.color} h-2 rounded-full transition-all`} style={{ width: `${pct}%` }} />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+              </CardContent>
+            </Card>
+
+            {/* Aptitude category breakdown */}
+            <Card className="border-none shadow-lg">
+              <CardHeader className="pb-3">
+                <CardTitle className="font-headline flex items-center gap-2 text-base">
+                  <Brain className="h-4 w-4 text-amber-500" /> Aptitude — By Category
+                </CardTitle>
+                <CardDescription className="text-xs">Average aptitude score per category across all students.</CardDescription>
+              </CardHeader>
+              <CardContent>
+                {aptCategoryGaps.length === 0
+                  ? <p className="text-sm text-muted-foreground text-center py-6">No aptitude data yet.</p>
+                  : (
+                    <div className="space-y-3">
+                      {aptCategoryGaps.map(({ subject, avg, attempts, weak }) => {
+                        const color = avg>=70?'bg-green-500':avg>=50?'bg-yellow-400':'bg-red-500';
+                        const text  = avg>=70?'text-green-700':avg>=50?'text-yellow-700':'text-red-600';
+                        return (
+                          <div key={subject} className="space-y-1.5">
+                            <div className="flex items-center justify-between text-sm">
+                              <span className="font-medium text-slate-800">{subject}</span>
+                              <div className="flex items-center gap-3">
+                                {weak.length>0 && <span className="text-xs text-red-500 flex items-center gap-1"><AlertTriangle className="h-3 w-3" />{weak.length} &lt;60%</span>}
+                                <span className={`font-bold text-sm ${text}`}>{avg}%</span>
+                                <span className="text-xs text-slate-400">{attempts} attempt{attempts>1?'s':''}</span>
+                              </div>
+                            </div>
+                            <div className="w-full bg-slate-100 rounded-full h-2.5">
+                              <div className={`${color} h-2.5 rounded-full transition-all`} style={{ width: `${avg}%` }} />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+              </CardContent>
+            </Card>
+
+            {/* Coding summary */}
+            <Card className="border-none shadow-lg">
+              <CardHeader className="pb-3">
+                <CardTitle className="font-headline flex items-center gap-2 text-base">
+                  <Code2 className="h-4 w-4 text-emerald-500" /> Coding — Score Distribution
+                </CardTitle>
+                <CardDescription className="text-xs">How coding submissions are distributed across score bands.</CardDescription>
+              </CardHeader>
+              <CardContent>
+                {allCodingSubs.length === 0
+                  ? <p className="text-sm text-muted-foreground text-center py-6">No coding submissions yet.</p>
+                  : (
+                    <div className="space-y-3">
+                      {[
+                        { label: 'Excellent (≥80%)', min: 80, max: 101, color: 'bg-green-500',  text: 'text-green-700'  },
+                        { label: 'Good (60–79%)',    min: 60, max: 80,  color: 'bg-emerald-500',text: 'text-emerald-700'},
+                        { label: 'Average (40–59%)', min: 40, max: 60,  color: 'bg-amber-400',  text: 'text-amber-700'  },
+                        { label: 'Weak (<40%)',       min: 0,  max: 40,  color: 'bg-red-500',    text: 'text-red-600'    },
+                      ].map(b => {
+                        const count = allCodingSubs.filter((r:any)=>{const p=r.totalMarks>0?(r.obtainedMarks/r.totalMarks)*100:0;return p>=b.min&&p<b.max;}).length;
+                        const pct = allCodingSubs.length ? Math.round((count/allCodingSubs.length)*100) : 0;
+                        return (
+                          <div key={b.label} className="space-y-1">
+                            <div className="flex items-center justify-between text-xs">
+                              <span className={`font-semibold ${b.text}`}>{b.label}</span>
+                              <span className="text-slate-500">{count} submission{count!==1?'s':''} ({pct}%)</span>
+                            </div>
+                            <div className="w-full bg-slate-100 rounded-full h-2">
+                              <div className={`${b.color} h-2 rounded-full transition-all`} style={{ width: `${pct}%` }} />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+              </CardContent>
+            </Card>
+
+            {/* Speech summary */}
+            <Card className="border-none shadow-lg">
+              <CardHeader className="pb-3">
+                <CardTitle className="font-headline flex items-center gap-2 text-base">
+                  <Mic className="h-4 w-4 text-violet-500" /> Speech — Score Distribution
+                </CardTitle>
+                <CardDescription className="text-xs">How students' recent overall speech scores are distributed.</CardDescription>
+              </CardHeader>
+              <CardContent>
+                {speechByStudent.length === 0
+                  ? <p className="text-sm text-muted-foreground text-center py-6">No speech practice data yet.</p>
+                  : (
+                    <div className="space-y-3">
+                      {[
+                        { label: 'Excellent (≥80)', min: 80, max: 101, color: 'bg-green-500',  text: 'text-green-700'  },
+                        { label: 'Good (60–79)',     min: 60, max: 80,  color: 'bg-violet-500', text: 'text-violet-700' },
+                        { label: 'Average (40–59)',  min: 40, max: 60,  color: 'bg-amber-400',  text: 'text-amber-700'  },
+                        { label: 'Weak (<40)',        min: 0,  max: 40,  color: 'bg-red-500',    text: 'text-red-600'    },
+                      ].map(b => {
+                        const count = speechScored.filter(s=>s.recentOverall>=b.min&&s.recentOverall<b.max).length;
+                        const pct = speechScored.length ? Math.round((count/speechScored.length)*100) : 0;
+                        return (
+                          <div key={b.label} className="space-y-1">
+                            <div className="flex items-center justify-between text-xs">
+                              <span className={`font-semibold ${b.text}`}>{b.label}</span>
+                              <span className="text-slate-500">{count} student{count!==1?'s':''} ({pct}%)</span>
+                            </div>
+                            <div className="w-full bg-slate-100 rounded-full h-2">
+                              <div className={`${b.color} h-2 rounded-full transition-all`} style={{ width: `${pct}%` }} />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+              </CardContent>
+            </Card>
+          </div>
+        </TabsContent>
+
+        {/* ── Tab 5: Skill Gap Analysis ── */}
+        <TabsContent value="skillgap" className="space-y-5">
+          {skillGapLoading ? (
+            <div className="flex justify-center py-20"><Loader2 className="h-8 w-8 animate-spin text-violet-500" /></div>
+          ) : (() => {
+            // Derived pillar averages & weak counts
+            const techAvg      = examResults.length    ? Math.round(examResults.reduce((a,r)=>a+(r.percentage||0),0)/examResults.length) : 0;
+            const techWeak     = examResults.filter(r=>(r.percentage||0)<60).length;
+            const aptAvg       = aptAttempts.length    ? Math.round(aptAttempts.reduce((a,r)=>a+(r.percentage||0),0)/aptAttempts.length) : 0;
+            const aptWeak      = aptAttempts.filter(r=>(r.percentage||0)<60).length;
+            const codingPcts   = allCodingSubs.map(codingPct);
+            const codingAvgPct = codingPcts.length ? Math.round(codingPcts.reduce((a,v)=>a+v,0)/codingPcts.length) : 0;
+            const codingWeak   = codingPcts.filter(p=>p<60).length;
+            const speechScores = speechScored.map(s=>s.recentOverall as number);
+            const speechAvgPct = speechScores.length ? Math.round(speechScores.reduce((a,v)=>a+v,0)/speechScores.length) : 0;
+            const speechWeak   = speechScores.filter(v=>v<60).length;
+
+            const pillarData = [
+              { name:'Technical', avg:techAvg,      weak:techWeak,    count:examResults.length,   color:'#6366f1' },
+              { name:'Aptitude',  avg:aptAvg,        weak:aptWeak,     count:aptAttempts.length,   color:'#f59e0b' },
+              { name:'Coding',    avg:codingAvgPct,  weak:codingWeak,  count:allCodingSubs.length, color:'#10b981' },
+              { name:'Speech',    avg:speechAvgPct,  weak:speechWeak,  count:speechScores.length,  color:'#8b5cf6' },
+            ];
+            const atRiskData = pillarData.filter(p=>p.weak>0).map(p=>({ name:`${p.name} <60%`, value:p.weak, color:p.color }));
+
+            // Bar chart data shapes matching dean
+            const techBarData  = examSubjectGaps.map(g=>({ name:g.subject, avg:g.avg, weak:g.weak.length }));
+            const aptBarData   = aptCategoryGaps.map(g=>({ name:g.subject, avg:g.avg, count:g.attempts, weak:g.weak.length }));
+            const codingBarData= codingTestGaps.map(g=>({ name:g.subject, avg:g.avg, weak:g.weak.length }));
+
+            return (
               <>
-                {/* Exam Subject Gaps */}
+                {/* 4-pillar KPI strip */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  {pillarData.map(p => (
+                    <Card key={p.name} className="border-slate-200 shadow-sm">
+                      <CardContent className="pt-4 pb-4 flex flex-col items-center text-center gap-1.5">
+                        <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+                          <div className="h-full rounded-full transition-all" style={{ width:`${p.avg}%`, background:p.color }} />
+                        </div>
+                        <p className="text-2xl font-black text-slate-900 leading-none mt-1">{p.avg}%</p>
+                        <p className="text-xs font-semibold text-slate-700">{p.name}</p>
+                        <p className="text-[10px] text-slate-400">{p.count} attempt{p.count!==1?'s':''}</p>
+                        {p.weak>0 && <span className="text-[10px] font-semibold text-red-500 bg-red-50 px-2 py-0.5 rounded-full">{p.weak} below 60%</span>}
+                      </CardContent>
+                    </Card>
+                  ))}
+                </div>
+
+                {/* All-pillar bar + at-risk donut */}
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                  <Card className="border-slate-200 shadow-sm">
+                    <CardHeader className="pb-1">
+                      <CardTitle className="text-sm font-semibold text-slate-700 flex items-center gap-2">
+                        <BarChart2 className="h-4 w-4 text-indigo-500" /> Average Score — All Pillars
+                      </CardTitle>
+                    </CardHeader>
+                    <CardContent>
+                      {chartsMounted && (
+                        <ResponsiveContainer width="100%" height={200}>
+                          <BarChart data={pillarData} margin={{ top:8, right:24, left:-16, bottom:0 }}>
+                            <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
+                            <XAxis dataKey="name" tick={{ fontSize:11 }} />
+                            <YAxis domain={[0,100]} tick={{ fontSize:10 }} />
+                            <Tooltip contentStyle={{ fontSize:11, borderRadius:8 }}
+                              formatter={(v:any,_:any,props:any)=>[`${v}% (${props.payload.weak} below 60%)`,'Avg']} />
+                            <Bar dataKey="avg" name="Avg %" radius={[6,6,0,0]} maxBarSize={48}>
+                              {pillarData.map(p=><Cell key={p.name} fill={p.color} />)}
+                            </Bar>
+                          </BarChart>
+                        </ResponsiveContainer>
+                      )}
+                      <div className="flex flex-wrap justify-center gap-x-4 gap-y-1 mt-2">
+                        {pillarData.map(p=>(
+                          <div key={p.name} className="flex items-center gap-1.5 text-xs text-slate-600">
+                            <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background:p.color }} />
+                            {p.name}: <strong className="ml-0.5">{p.avg}%</strong>
+                          </div>
+                        ))}
+                      </div>
+                    </CardContent>
+                  </Card>
+
+                  <Card className="border-slate-200 shadow-sm">
+                    <CardHeader className="pb-1">
+                      <CardTitle className="text-sm font-semibold text-slate-700 flex items-center gap-2">
+                        <AlertTriangle className="h-4 w-4 text-red-500" /> At-Risk Breakdown (below 60%)
+                      </CardTitle>
+                    </CardHeader>
+                    <CardContent>
+                      {atRiskData.length === 0
+                        ? <p className="text-slate-400 text-sm text-center py-10">No at-risk records.</p>
+                        : (
+                          <>
+                            {chartsMounted && (
+                              <ResponsiveContainer width="100%" height={200}>
+                                <PieChart>
+                                  <Pie data={atRiskData} dataKey="value" nameKey="name"
+                                    cx="50%" cy="50%" innerRadius={52} outerRadius={80} paddingAngle={3}
+                                    style={{ cursor:'pointer' }}
+                                    onClick={(entry:any) => {
+                                      const pillar = entry.name.split(' ')[0];
+                                      if (pillar === 'Technical') {
+                                        const rows = examResults.filter(r=>(r.percentage||0)<60);
+                                        openDrill({ title:'Technical — Below 60%', subtitle:`${rows.length} attempt(s)`, columns: EXAM_COLS, rows: rows.map(examRow) });
+                                      } else if (pillar === 'Aptitude') {
+                                        const rows = aptAttempts.filter(r=>(r.percentage||0)<60);
+                                        openDrill({ title:'Aptitude — Below 60%', subtitle:`${rows.length} attempt(s)`, columns: APT_COLS, rows: rows.map(aptRow) });
+                                      } else if (pillar === 'Coding') {
+                                        const rows = allCodingSubs.filter(r=>codingPct(r)<60);
+                                        openDrill({ title:'Coding — Below 60%', subtitle:`${rows.length} submission(s)`, columns: CODING_COLS, rows: rows.map(codingRow) });
+                                      } else {
+                                        const rows = speechScored.filter(s=>s.recentOverall<60);
+                                        openDrill({ title:'Speech — Below 60%', subtitle:`${rows.length} student(s)`, columns: SPEECH_COLS, rows: rows.map(speechRow) });
+                                      }
+                                    }}>
+                                    {atRiskData.map((d,i)=><Cell key={i} fill={d.color} />)}
+                                  </Pie>
+                                  <Tooltip contentStyle={{ fontSize:11, borderRadius:8 }}
+                                    formatter={(v:any,n:any)=>[v,n]} />
+                                </PieChart>
+                              </ResponsiveContainer>
+                            )}
+                            <div className="flex flex-wrap justify-center gap-x-3 gap-y-1 mt-1">
+                              {atRiskData.map(d=>(
+                                <div key={d.name} className="flex items-center gap-1.5 text-xs text-slate-600">
+                                  <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background:d.color }} />
+                                  {d.name}: <strong className="ml-0.5">{d.value}</strong>
+                                </div>
+                              ))}
+                            </div>
+                          </>
+                        )}
+                    </CardContent>
+                  </Card>
+                </div>
+
+                {/* 4 per-pillar breakdown bar charts */}
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                  {/* Technical by subject */}
+                  <Card className="border-slate-200 shadow-sm">
+                    <CardHeader className="pb-1">
+                      <CardTitle className="text-sm font-semibold text-slate-700 flex items-center gap-2">
+                        <span className="w-2.5 h-2.5 rounded-full bg-indigo-500 shrink-0" /> Technical — By Subject
+                      </CardTitle>
+                    </CardHeader>
+                    <CardContent>
+                      {techBarData.length === 0
+                        ? <p className="text-sm text-slate-400 text-center py-8">No exam results yet.</p>
+                        : chartsMounted && (
+                          <ResponsiveContainer width="100%" height={Math.max(200, techBarData.length*36)}>
+                            <BarChart data={techBarData} layout="vertical" margin={{ top:4, right:24, left:8, bottom:0 }}>
+                              <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" horizontal={false} />
+                              <XAxis type="number" domain={[0,100]} tick={{ fontSize:10 }} />
+                              <YAxis dataKey="name" type="category" width={140}
+                                tick={({ x,y,payload }:any)=>{
+                                  const lbl=payload.value.length>18?payload.value.slice(0,17)+'…':payload.value;
+                                  return <text x={x} y={y} dy={4} textAnchor="end" fontSize={10} fill="#475569">{lbl}</text>;
+                                }} />
+                              <Tooltip contentStyle={{ fontSize:11, borderRadius:8 }} formatter={(v:any,_:any,props:any)=>[`${v}% · ${props.payload.weak} below 60%`,'Avg']} />
+                              <Bar dataKey="avg" radius={[0,4,4,0]} maxBarSize={18} style={{ cursor:'pointer' }}
+                                onClick={(d:any) => {
+                                  const rows = examsBySubject(d.name);
+                                  openDrill({ title:`Technical — ${d.name}`, subtitle:`Avg ${d.avg}% · ${d.weak} below 60%`, columns: EXAM_COLS, rows: rows.map(examRow) });
+                                }}>
+                                {techBarData.map(d=><Cell key={d.name} fill={pctHex(d.avg)} />)}
+                              </Bar>
+                            </BarChart>
+                          </ResponsiveContainer>
+                        )}
+                    </CardContent>
+                  </Card>
+
+                  {/* Aptitude by category */}
+                  <Card className="border-slate-200 shadow-sm">
+                    <CardHeader className="pb-1">
+                      <CardTitle className="text-sm font-semibold text-slate-700 flex items-center gap-2">
+                        <span className="w-2.5 h-2.5 rounded-full bg-amber-500 shrink-0" /> Aptitude — By Category
+                      </CardTitle>
+                    </CardHeader>
+                    <CardContent>
+                      {aptBarData.length === 0
+                        ? <p className="text-sm text-slate-400 text-center py-8">No aptitude data yet.</p>
+                        : chartsMounted && (
+                          <ResponsiveContainer width="100%" height={Math.max(200, aptBarData.length*36)}>
+                            <BarChart data={aptBarData} layout="vertical" margin={{ top:4, right:24, left:8, bottom:0 }}>
+                              <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" horizontal={false} />
+                              <XAxis type="number" domain={[0,100]} tick={{ fontSize:10 }} />
+                              <YAxis dataKey="name" type="category" width={140}
+                                tick={({ x,y,payload }:any)=>{
+                                  const lbl=payload.value.length>18?payload.value.slice(0,17)+'…':payload.value;
+                                  return <text x={x} y={y} dy={4} textAnchor="end" fontSize={10} fill="#475569">{lbl}</text>;
+                                }} />
+                              <Tooltip contentStyle={{ fontSize:11, borderRadius:8 }} formatter={(v:any,_:any,props:any)=>[`${v}% (${props.payload.count} attempts)`,'Avg']} />
+                              <Bar dataKey="avg" radius={[0,4,4,0]} maxBarSize={18} style={{ cursor:'pointer' }}
+                                onClick={(d:any) => {
+                                  const rows = aptAttempts.filter(r => (aptTopicToCat.get(r.topic) || 'Other') === d.name);
+                                  openDrill({ title:`Aptitude — ${d.name}`, subtitle:`Avg ${d.avg}% · ${d.weak} below 60%`, columns: APT_COLS, rows: rows.map(aptRow) });
+                                }}>
+                                {aptBarData.map(d=><Cell key={d.name} fill={pctHex(d.avg)} />)}
+                              </Bar>
+                            </BarChart>
+                          </ResponsiveContainer>
+                        )}
+                    </CardContent>
+                  </Card>
+
+                  {/* Coding by test */}
+                  <Card className="border-slate-200 shadow-sm">
+                    <CardHeader className="pb-1">
+                      <CardTitle className="text-sm font-semibold text-slate-700 flex items-center gap-2">
+                        <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0" /> Coding — By Test
+                      </CardTitle>
+                    </CardHeader>
+                    <CardContent>
+                      {codingBarData.length === 0
+                        ? <p className="text-sm text-slate-400 text-center py-8">No coding submissions yet.</p>
+                        : chartsMounted && (
+                          <ResponsiveContainer width="100%" height={Math.max(200, codingBarData.length*36)}>
+                            <BarChart data={codingBarData} layout="vertical" margin={{ top:4, right:24, left:8, bottom:0 }}>
+                              <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" horizontal={false} />
+                              <XAxis type="number" domain={[0,100]} tick={{ fontSize:10 }} />
+                              <YAxis dataKey="name" type="category" width={140}
+                                tick={({ x,y,payload }:any)=>{
+                                  const lbl=payload.value.length>18?payload.value.slice(0,17)+'…':payload.value;
+                                  return <text x={x} y={y} dy={4} textAnchor="end" fontSize={10} fill="#475569">{lbl}</text>;
+                                }} />
+                              <Tooltip contentStyle={{ fontSize:11, borderRadius:8 }} formatter={(v:any,_:any,props:any)=>[`${v}% · ${props.payload.weak} below 60%`,'Avg']} />
+                              <Bar dataKey="avg" radius={[0,4,4,0]} maxBarSize={18} style={{ cursor:'pointer' }}
+                                onClick={(d:any) => {
+                                  const rows = codingByTest(d.name);
+                                  openDrill({ title:`Coding — ${d.name}`, subtitle:`Avg ${d.avg}% · ${d.weak} below 60%`, columns: CODING_COLS, rows: rows.map(codingRow) });
+                                }}>
+                                {codingBarData.map(d=><Cell key={d.name} fill={pctHex(d.avg)} />)}
+                              </Bar>
+                            </BarChart>
+                          </ResponsiveContainer>
+                        )}
+                    </CardContent>
+                  </Card>
+
+                  {/* Speech by batch */}
+                  <Card className="border-slate-200 shadow-sm">
+                    <CardHeader className="pb-1">
+                      <CardTitle className="text-sm font-semibold text-slate-700 flex items-center gap-2">
+                        <span className="w-2.5 h-2.5 rounded-full bg-violet-500 shrink-0" /> Speech — By Batch
+                      </CardTitle>
+                    </CardHeader>
+                    <CardContent>
+                      {speechByBatch.length === 0
+                        ? <p className="text-sm text-slate-400 text-center py-8">No speech practice data yet.</p>
+                        : chartsMounted && (
+                          <ResponsiveContainer width="100%" height={Math.max(200, speechByBatch.length*36)}>
+                            <BarChart data={speechByBatch} layout="vertical" margin={{ top:4, right:24, left:8, bottom:0 }}>
+                              <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" horizontal={false} />
+                              <XAxis type="number" domain={[0,100]} tick={{ fontSize:10 }} />
+                              <YAxis dataKey="batch" type="category" width={100}
+                                tick={({ x,y,payload }:any)=>{
+                                  const lbl=payload.value.length>14?payload.value.slice(0,13)+'…':payload.value;
+                                  return <text x={x} y={y} dy={4} textAnchor="end" fontSize={10} fill="#475569">{lbl}</text>;
+                                }} />
+                              <Tooltip contentStyle={{ fontSize:11, borderRadius:8 }} formatter={(v:any,_:any,props:any)=>[`${v}/100 (${props.payload.count} students)`,'Avg']} />
+                              <Bar dataKey="avg" radius={[0,4,4,0]} maxBarSize={18} style={{ cursor:'pointer' }}
+                                onClick={(d:any) => {
+                                  const list = speechScored.filter(s => s.batch === d.batch);
+                                  openDrill({ title:`Speech — ${d.batch}`, subtitle:`${list.length} student(s) · Avg ${d.avg}/100`, columns: SPEECH_COLS, rows: list.map(speechRow) });
+                                }}>
+                                {speechByBatch.map(d=><Cell key={d.batch} fill={pctHex(d.avg)} />)}
+                              </Bar>
+                            </BarChart>
+                          </ResponsiveContainer>
+                        )}
+                    </CardContent>
+                  </Card>
+                </div>
+              </>
+            );
+          })()}
+        </TabsContent>
+        {/* ── Tab 6: Speech Lab ── */}
+        <TabsContent value="speechlab">
+          {commLoading ? (
+            <div className="flex justify-center py-20"><Loader2 className="h-8 w-8 animate-spin text-violet-500" /></div>
+          ) : speechByStudent.length === 0 ? (
+            <Card className="border-none shadow-lg">
+              <CardContent className="py-16 text-center text-sm text-muted-foreground">
+                No speech practice attempts yet.
+                {commHistory.length > 0 && (
+                  <p className="mt-2 text-xs text-amber-600">({commHistory.length} raw records found but could not be matched to students)</p>
+                )}
+              </CardContent>
+            </Card>
+          ) : (
+            <div className="space-y-4">
+              {/* KPI strip */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                {(() => {
+                  return [
+                    { label: 'Overall Avg',    value: speechAvgOf('recentOverall'),    max: 100, color: 'bg-violet-500', text: 'text-violet-700' },
+                    { label: 'Clarity Avg',    value: speechAvgOf('recentClarity'),    max: 10,  color: 'bg-indigo-500', text: 'text-indigo-700' },
+                    { label: 'Grammar Avg',    value: speechAvgOf('recentGrammar'),    max: 10,  color: 'bg-emerald-500',text: 'text-emerald-700' },
+                    { label: 'Confidence Avg', value: speechAvgOf('recentConfidence'), max: 10,  color: 'bg-amber-500',  text: 'text-amber-700' },
+                  ].map(k => (
+                    <Card key={k.label} className="border-slate-200 shadow-sm">
+                      <CardContent className="pt-4 pb-4 flex flex-col items-center text-center gap-1.5">
+                        <p className={`text-2xl font-black ${k.text}`}>{k.value}<span className="text-xs font-normal text-slate-400">/{k.max}</span></p>
+                        <p className="text-xs font-semibold text-slate-600">{k.label}</p>
+                        <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                          <div className={`h-full rounded-full ${k.color}`} style={{ width: `${(k.value / k.max) * 100}%` }} />
+                        </div>
+                      </CardContent>
+                    </Card>
+                  ));
+                })()}
+              </div>
+
+              {/* Score distribution + batch bars side by side */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                 <Card className="border-none shadow-lg">
                   <CardHeader className="pb-3">
                     <CardTitle className="font-headline flex items-center gap-2 text-base">
-                      <BarChart2 className="h-4 w-4 text-indigo-500" /> AI Test — Subject-wise Performance
+                      <Mic className="h-4 w-4 text-violet-500" /> Score Distribution
                     </CardTitle>
-                    <CardDescription className="text-xs">
-                      Average score per subject across all students. Subjects below 60% indicate a skill gap.
-                    </CardDescription>
                   </CardHeader>
-                  <CardContent>
-                    {examSubjectGaps.length === 0 ? (
-                      <p className="text-sm text-muted-foreground text-center py-8">No exam results available yet.</p>
-                    ) : (
-                      <div className="space-y-4">
-                        {examSubjectGaps.map(({ subject, avg, attempts, weak }) => {
-                          const bar = `${avg}%`;
-                          const color = avg >= 70 ? 'bg-green-500' : avg >= 50 ? 'bg-yellow-400' : 'bg-red-500';
-                          const label = avg >= 70 ? 'text-green-700' : avg >= 50 ? 'text-yellow-700' : 'text-red-600';
-                          return (
-                            <div key={subject} className="space-y-1.5">
-                              <div className="flex items-center justify-between text-sm">
-                                <span className="font-medium text-slate-800 truncate max-w-[60%]">{subject}</span>
-                                <div className="flex items-center gap-3 shrink-0">
-                                  {weak.length > 0 && (
-                                    <span className="text-xs text-red-500 flex items-center gap-1">
-                                      <AlertTriangle className="h-3 w-3" /> {weak.length} student{weak.length > 1 ? 's' : ''} &lt;60%
-                                    </span>
-                                  )}
-                                  <span className={`font-bold text-sm ${label}`}>{avg}%</span>
-                                  <span className="text-xs text-slate-400">{attempts} attempt{attempts > 1 ? 's' : ''}</span>
-                                </div>
-                              </div>
-                              <div className="w-full bg-slate-100 rounded-full h-2.5">
-                                <div className={`${color} h-2.5 rounded-full transition-all`} style={{ width: bar }} />
-                              </div>
-                              {weak.length > 0 && (
-                                <div className="flex flex-wrap gap-1 pt-0.5">
-                                  {weak.map(({ name, roll }) => (
-                                    <span key={name} className="text-[10px] px-2 py-0.5 rounded-full bg-red-50 text-red-600 border border-red-200">
-                                      {roll ? `${roll} — ${name}` : name}
-                                    </span>
-                                  ))}
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
+                  <CardContent className="space-y-3">
+                    {[
+                      { label: 'Excellent (≥80)', min: 80, max: 101, color: 'bg-green-500',  text: 'text-green-700'  },
+                      { label: 'Good (60–79)',    min: 60, max: 80,  color: 'bg-violet-500', text: 'text-violet-700' },
+                      { label: 'Average (40–59)', min: 40, max: 60,  color: 'bg-amber-400',  text: 'text-amber-700'  },
+                      { label: 'Weak (<40)',       min: 0,  max: 40,  color: 'bg-red-500',    text: 'text-red-600'    },
+                    ].map(b => {
+                      const count = speechScored.filter(s => s.recentOverall >= b.min && s.recentOverall < b.max).length;
+                      const pct   = speechScored.length ? Math.round((count / speechScored.length) * 100) : 0;
+                      return (
+                        <div key={b.label} className="space-y-1">
+                          <div className="flex justify-between text-xs">
+                            <span className={`font-semibold ${b.text}`}>{b.label}</span>
+                            <button
+                              className="text-slate-500 hover:text-violet-600 transition-colors"
+                              onClick={() => {
+                                const rows = speechScored.filter(s => s.recentOverall >= b.min && s.recentOverall < b.max);
+                                openDrill({ title: `Speech — ${b.label}`, subtitle: `${rows.length} student(s)`, columns: SPEECH_COLS, rows: rows.map(speechRow) });
+                              }}
+                            >{count} student{count !== 1 ? 's' : ''} ({pct}%)</button>
+                          </div>
+                          <div className="w-full bg-slate-100 rounded-full h-2">
+                            <div className={`${b.color} h-2 rounded-full`} style={{ width: `${pct}%` }} />
+                          </div>
+                        </div>
+                      );
+                    })}
                   </CardContent>
                 </Card>
 
-                {/* Aptitude Topic Gaps */}
-                <Card className="border-none shadow-lg">
-                  <CardHeader className="pb-3">
-                    <CardTitle className="font-headline flex items-center gap-2 text-base">
-                      <Code2 className="h-4 w-4 text-emerald-500" /> Coding Tests — Performance
-                    </CardTitle>
-                    <CardDescription className="text-xs">
-                      Average score per coding test. Tests below 60% indicate a skill gap.
-                    </CardDescription>
-                  </CardHeader>
-                  <CardContent>
-                    {codingTestGaps.length === 0 ? (
-                      <p className="text-sm text-muted-foreground text-center py-8">No coding test submissions yet.</p>
-                    ) : (
-                      <div className="space-y-4">
-                        {codingTestGaps.map(({ subject, avg, attempts, weak }) => {
-                          const bar = `${avg}%`;
-                          const color = avg >= 70 ? 'bg-green-500' : avg >= 50 ? 'bg-yellow-400' : 'bg-red-500';
-                          const label = avg >= 70 ? 'text-green-700' : avg >= 50 ? 'text-yellow-700' : 'text-red-600';
+                {speechByBatch.length > 0 && (
+                  <Card className="border-none shadow-lg">
+                    <CardHeader className="pb-3">
+                      <CardTitle className="font-headline flex items-center gap-2 text-base">
+                        <Mic className="h-4 w-4 text-violet-500" /> Score by Batch
+                      </CardTitle>
+                    </CardHeader>
+                    <CardContent>
+                      {chartsMounted && (
+                        <ResponsiveContainer width="100%" height={Math.max(160, speechByBatch.length * 44)}>
+                          <BarChart data={speechByBatch} layout="vertical" margin={{ top: 4, right: 40, left: 8, bottom: 0 }}>
+                            <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" horizontal={false} />
+                            <XAxis type="number" domain={[0, 100]} tick={{ fontSize: 10 }} />
+                            <YAxis dataKey="batch" type="category" width={90} tick={{ fontSize: 10, fill: '#475569' }} />
+                            <Tooltip contentStyle={{ fontSize: 11, borderRadius: 8 }}
+                              formatter={(v: any, _: any, props: any) => [`${v}/100 (${props.payload.count} students)`, 'Avg']} />
+                            <Bar dataKey="avg" radius={[0, 4, 4, 0]} maxBarSize={20} style={{ cursor: 'pointer' }}
+                              onClick={(d: any) => {
+                                const list = speechScored.filter(s => s.batch === d.batch);
+                                openDrill({ title: `Speech — ${d.batch}`, subtitle: `${list.length} student(s) · Avg ${d.avg}/100`, columns: SPEECH_COLS, rows: list.map(speechRow) });
+                              }}>
+                              {speechByBatch.map(d => <Cell key={d.batch} fill={pctHex(d.avg)} />)}
+                            </Bar>
+                          </BarChart>
+                        </ResponsiveContainer>
+                      )}
+                    </CardContent>
+                  </Card>
+                )}
+              </div>
+
+              {/* Student detail table */}
+              <Card className="border-none shadow-lg">
+                <CardHeader className="pb-3 flex flex-row items-center justify-between">
+                  <CardTitle className="font-headline flex items-center gap-2 text-base">
+                    <Users className="h-4 w-4 text-slate-500" /> All Students ({speechByStudent.length})
+                  </CardTitle>
+                  <Button size="sm" variant="outline" className="rounded-xl text-xs flex items-center gap-1.5"
+                    onClick={() => openDrill({ title: 'Speech Lab — All Students', subtitle: `${speechByStudent.length} student(s)`, columns: SPEECH_COLS, rows: speechByStudent.map(speechRow) })}>
+                    <Download className="h-3.5 w-3.5" /> Download Report
+                  </Button>
+                </CardHeader>
+                <CardContent>
+                  <div className="overflow-x-auto">
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Student</TableHead>
+                          <TableHead>Recent Prompt</TableHead>
+                          <TableHead className="text-center">Sessions</TableHead>
+                          <TableHead className="text-center">Clarity /10</TableHead>
+                          <TableHead className="text-center">Grammar /10</TableHead>
+                          <TableHead className="text-center">Confidence /10</TableHead>
+                          <TableHead className="text-center">Overall /100</TableHead>
+                          <TableHead className="text-right">Last Practice</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {speechByStudent.map(s => {
+                          const ov = s.recentOverall;
+                          const overallCls = ov == null ? 'text-slate-400 bg-slate-50 border-slate-200'
+                            : ov >= 70 ? 'text-green-600 bg-green-50 border-green-200'
+                            : ov >= 50 ? 'text-yellow-700 bg-yellow-50 border-yellow-200'
+                            : 'text-red-600 bg-red-50 border-red-200';
                           return (
-                            <div key={subject} className="space-y-1.5">
-                              <div className="flex items-center justify-between text-sm">
-                                <span className="font-medium text-slate-800 truncate max-w-[60%]">{subject}</span>
-                                <div className="flex items-center gap-3 shrink-0">
-                                  {weak.length > 0 && (
-                                    <span className="text-xs text-red-500 flex items-center gap-1">
-                                      <AlertTriangle className="h-3 w-3" /> {weak.length} student{weak.length > 1 ? 's' : ''} &lt;60%
-                                    </span>
-                                  )}
-                                  <span className={`font-bold text-sm ${label}`}>{avg}%</span>
-                                  <span className="text-xs text-slate-400">{attempts} submission{attempts > 1 ? 's' : ''}</span>
-                                </div>
-                              </div>
-                              <div className="w-full bg-slate-100 rounded-full h-2.5">
-                                <div className={`${color} h-2.5 rounded-full transition-all`} style={{ width: bar }} />
-                              </div>
-                              {weak.length > 0 && (
-                                <div className="flex flex-wrap gap-1 pt-0.5">
-                                  {weak.map(({ name, roll }) => (
-                                    <span key={name} className="text-[10px] px-2 py-0.5 rounded-full bg-red-50 text-red-600 border border-red-200">
-                                      {roll ? `${roll} — ${name}` : name}
-                                    </span>
-                                  ))}
-                                </div>
-                              )}
-                            </div>
+                            <TableRow key={s.userId}>
+                              <TableCell>
+                                <p className="font-medium text-slate-900">{s.name}</p>
+                                {s.roll && <p className="text-xs font-mono text-slate-400">{s.roll}</p>}
+                              </TableCell>
+                              <TableCell className="max-w-[160px]">
+                                {s.recentPrompt
+                                  ? <span className="text-xs text-slate-500 italic truncate block" title={s.recentPrompt}>"{s.recentPrompt}"</span>
+                                  : <span className="text-xs text-slate-300">—</span>}
+                              </TableCell>
+                              <TableCell className="text-center">
+                                <Badge variant="outline" className="text-[11px]">{s.attempts}</Badge>
+                              </TableCell>
+                              <TableCell className="text-center font-semibold text-indigo-700">{s.recentClarity ?? '—'}</TableCell>
+                              <TableCell className="text-center font-semibold text-emerald-700">{s.recentGrammar ?? '—'}</TableCell>
+                              <TableCell className="text-center font-semibold text-amber-700">{s.recentConfidence ?? '—'}</TableCell>
+                              <TableCell className="text-center">
+                                <span className={`inline-block text-sm font-bold px-3 py-1 rounded-full border ${overallCls}`}>{ov ?? '—'}</span>
+                              </TableCell>
+                              <TableCell className="text-right text-xs text-slate-500 whitespace-nowrap">
+                                {s.recentDate ? format(new Date(s.recentDate), 'dd MMM yyyy, hh:mm a') : '—'}
+                              </TableCell>
+                            </TableRow>
                           );
                         })}
-                      </div>
-                    )}
-                  </CardContent>
-                </Card>
-              </>
-            )}
-          </div>
+                      </TableBody>
+                    </Table>
+                  </div>
+                </CardContent>
+              </Card>
+            </div>
+          )}
         </TabsContent>
       </Tabs>
 

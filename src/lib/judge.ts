@@ -1,13 +1,13 @@
-// Lightweight local code-execution helper.
-// The public Piston API now requires a whitelist, so we run code locally
-// using the interpreters/compilers available on the server (sandboxed by
-// a short timeout). Supports javascript (Node) and python out of the box;
-// java/cpp/c require the respective toolchains to be installed on the host.
+// Code execution via Judge0 CE public instance (https://ce.judge0.com)
+// No API key required for reasonable usage.
 
-import { spawnSync } from 'child_process';
-import { writeFileSync, mkdtempSync, rmSync } from 'fs';
-import { tmpdir } from 'os';
-import { join } from 'path';
+const JUDGE0_URL = 'https://ce.judge0.com/submissions?base64_encoded=true&wait=true';
+const TIMEOUT_MS = 15000;
+
+// Judge0 rejects plain-text responses containing non-ASCII bytes (e.g. the quotes in GCC
+// error messages), so everything is exchanged as base64.
+const encode = (s: string) => Buffer.from(s, 'utf-8').toString('base64');
+const decode = (s?: string | null) => (s ? Buffer.from(s, 'base64').toString('utf-8') : '');
 
 export interface RunResult {
   stdout: string;
@@ -15,72 +15,78 @@ export interface RunResult {
   error: string | null;
 }
 
-const TIMEOUT_MS = 8000;
-
-function run(cmd: string, args: string[], cwd: string, stdin: string): RunResult {
-  const res = spawnSync(cmd, args, {
-    cwd, input: stdin, timeout: TIMEOUT_MS, encoding: 'utf-8',
-  });
-
-  if (res.error) {
-    const code = (res.error as any).code;
-    if (code === 'ETIMEDOUT') return { stdout: '', stderr: '', error: 'Time limit exceeded' };
-    if (code === 'ENOENT')    return { stdout: '', stderr: '', error: `Runtime not available on server: ${cmd}` };
-    return { stdout: '', stderr: '', error: res.error.message };
-  }
-  if (res.signal === 'SIGTERM') return { stdout: '', stderr: '', error: 'Time limit exceeded' };
-
-  const stdout = res.stdout || '';
-  const stderr = res.stderr || '';
-  return { stdout, stderr, error: res.status !== 0 ? (stderr.trim() || `Exited with code ${res.status}`) : null };
-}
+// Judge0 CE language IDs. New coding tests offer C, C++, Java and Python;
+// javascript stays so tests already in progress can still be graded.
+const LANG_ID: Record<string, number> = {
+  python:     71,  // Python 3.8.1
+  javascript: 63,  // Node.js 12.14.0
+  java:       62,  // OpenJDK 13.0.1
+  cpp:        54,  // C++ (GCC 9.2.0)
+  c:          50,  // C (GCC 9.2.0)
+};
 
 export async function runCode(language: string, code: string, stdin: string): Promise<RunResult> {
-  const dir = mkdtempSync(join(tmpdir(), 'judge-'));
+  const langId = LANG_ID[language];
+  if (!langId) return { stdout: '', stderr: '', error: `Unsupported language: ${language}` };
+
   try {
-    switch (language) {
-      case 'python': {
-        const file = join(dir, 'main.py');
-        writeFileSync(file, code);
-        const r = run(process.platform === 'win32' ? 'python' : 'python3', [file], dir, stdin);
-        if (r.error?.includes('Runtime not available') || r.error?.includes('Python was not found')) {
-          return run(process.platform === 'win32' ? 'python3' : 'python', [file], dir, stdin);
-        }
-        return r;
-      }
-      case 'java': {
-        const file = join(dir, 'Main.java');
-        writeFileSync(file, code);
-        const compile = run('javac', [file], dir, '');
-        if (compile.error) return compile;
-        return run('java', ['-cp', dir, 'Main'], dir, stdin);
-      }
-      case 'cpp': {
-        const file = join(dir, 'main.cpp');
-        const exe = join(dir, process.platform === 'win32' ? 'main.exe' : 'main');
-        writeFileSync(file, code);
-        const compile = run('g++', [file, '-o', exe], dir, '');
-        if (compile.error) return compile;
-        return run(exe, [], dir, stdin);
-      }
-      case 'c': {
-        const file = join(dir, 'main.c');
-        const exe = join(dir, process.platform === 'win32' ? 'main.exe' : 'main');
-        writeFileSync(file, code);
-        const compile = run('gcc', [file, '-o', exe], dir, '');
-        if (compile.error) return compile;
-        return run(exe, [], dir, stdin);
-      }
-      case 'javascript':
-      default: {
-        const file = join(dir, 'main.js');
-        writeFileSync(file, code);
-        return run('node', [file], dir, stdin);
-      }
+    const res = await fetch(JUDGE0_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+      body: JSON.stringify({
+        source_code:      encode(code),
+        language_id:      langId,
+        stdin:            encode(stdin || ''),
+        cpu_time_limit:   5,
+        memory_limit:     128000,
+      }),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+
+    if (!res.ok) {
+      const text = await res.text();
+      return { stdout: '', stderr: '', error: `Judge0 error (${res.status}): ${text.slice(0, 200)}` };
     }
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
+
+    const data = await res.json();
+
+    const stdout         = decode(data.stdout);
+    const stderr         = decode(data.stderr);
+    const compileOutput  = decode(data.compile_output);
+    const statusId       = data.status?.id;
+    const statusDesc     = data.status?.description || '';
+
+    // Status IDs: 3=Accepted, 5=TLE, 6=Compilation Error, 11-15=Runtime Error
+    if (statusId === 5) {
+      return { stdout, stderr, error: 'Time limit exceeded' };
+    }
+    if (statusId === 6) {
+      return { stdout, stderr: compileOutput, error: compileOutput.trim() || 'Compilation error' };
+    }
+    if (statusId && statusId >= 7) {
+      // Runtime error family
+      const detail = stderr.trim() || compileOutput.trim() || statusDesc;
+      return { stdout, stderr, error: detail || 'Runtime error' };
+    }
+
+    return { stdout, stderr, error: null };
+  } catch (e: any) {
+    if (e.name === 'TimeoutError' || e.name === 'AbortError') {
+      return { stdout: '', stderr: '', error: 'Time limit exceeded' };
+    }
+    return { stdout: '', stderr: '', error: e.message };
   }
+}
+
+// Normalize output: unify line endings, trim each line, drop blank trailing lines
+function normalize(s: string): string {
+  return s
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .split('\n')
+    .map(l => l.trimEnd())
+    .join('\n')
+    .trim();
 }
 
 export async function runTestCases(
@@ -92,12 +98,12 @@ export async function runTestCases(
   let passedCount = 0;
 
   for (const tc of testCases) {
-    const result = await runCode(language, code, tc.input || '');
-    const actual   = (result.stdout || '').trim();
-    const expected = (tc.expectedOutput || '').trim();
-    const passed = !result.error && actual === expected;
+    const result   = await runCode(language, code, tc.input || '');
+    const actual   = normalize(result.stdout || '');
+    const expected = normalize(tc.expectedOutput || '');
+    const passed   = !result.error && actual === expected;
     if (passed) passedCount++;
-    details.push({ passed, output: result.stdout, error: result.error || (result.stderr || null) });
+    details.push({ passed, output: result.stdout, error: result.error || (result.stderr.trim() || null) });
   }
 
   return { passedCount, totalCount: testCases.length, details };

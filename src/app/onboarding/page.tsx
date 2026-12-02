@@ -12,8 +12,9 @@ import { getCurrentUser } from '@/lib/mock-db';
 import { GraduationCap, CheckCircle2, ChevronRight, ChevronLeft, Loader2 } from 'lucide-react';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
-const PROGRAMS  = ['BCA','BCA(DS)','BCom','MSc(ADS)','MCom','MCA','MCA GenAI'];
-const YEARS     = [1, 2, 3];
+const PROGRAMS   = ['BCA','BCA(DS)','BSc CS','BCom','MSc(ADS)','MSc CS','MSc IT','MCom','MCA','MCA GenAI'];
+const YEARS      = [1, 2, 3];
+const PG_PROGRAMS = new Set(['MCA', 'MCA GenAI', 'MSc(ADS)', 'MSc CS', 'MSc IT', 'MCom']);
 const SECTORS   = ['IT','Banking & Finance','Government Jobs','Entrepreneurship'];
 const ASPIRATIONS = ['Higher Studies','Job','Entrepreneurship'];
 const TRAINING  = [
@@ -230,7 +231,11 @@ export default function OnboardingPage() {
                   <Label className="font-semibold text-slate-700">Program of Study <span className="text-red-500">*</span></Label>
                   <div className="grid grid-cols-2 gap-2">
                     {PROGRAMS.map(p => (
-                      <button key={p} type="button" onClick={() => setSA(s => ({ ...s, program: p }))}
+                      <button key={p} type="button" onClick={() => setSA(s => ({
+                        ...s,
+                        program: p,
+                        yearOfStudy: PG_PROGRAMS.has(p) && s.yearOfStudy > 2 ? 0 : s.yearOfStudy,
+                      }))}
                         className={`px-3 py-2.5 rounded-xl border-2 text-sm font-medium transition-all text-left
                           ${sA.program === p ? 'border-indigo-500 bg-indigo-50 text-indigo-800' : 'border-slate-200 text-slate-600 hover:border-indigo-300'}`}>
                         {p}
@@ -242,15 +247,22 @@ export default function OnboardingPage() {
                 {/* Year */}
                 <div className="space-y-2">
                   <Label className="font-semibold text-slate-700">Year of Study <span className="text-red-500">*</span></Label>
-                  <div className="grid grid-cols-3 gap-2">
-                    {YEARS.map(y => (
-                      <button key={y} type="button" onClick={() => setSA(s => ({ ...s, yearOfStudy: y }))}
+                  <div className={`grid gap-2 ${PG_PROGRAMS.has(sA.program) ? 'grid-cols-2' : 'grid-cols-3'}`}>
+                    {(PG_PROGRAMS.has(sA.program) ? [1, 2] : YEARS).map(y => (
+                      <button key={y} type="button" onClick={() => setSA(s => ({
+                        ...s,
+                        yearOfStudy: y,
+                        cgpa: (!PG_PROGRAMS.has(s.program) && y === 1) ? '0.00' : s.cgpa,
+                      }))}
                         className={`py-2.5 rounded-xl border-2 text-sm font-semibold transition-all
                           ${sA.yearOfStudy === y ? 'border-indigo-500 bg-indigo-50 text-indigo-800' : 'border-slate-200 text-slate-600 hover:border-indigo-300'}`}>
                         {y === 1 ? '1st Year' : y === 2 ? '2nd Year' : '3rd Year'}
                       </button>
                     ))}
                   </div>
+                  {PG_PROGRAMS.has(sA.program) && (
+                    <p className="text-xs text-indigo-500">{sA.program} is a 2-year program (Batch 2025–2027)</p>
+                  )}
                 </div>
 
                 {/* CGPA */}
@@ -260,7 +272,13 @@ export default function OnboardingPage() {
                     value={sA.cgpa}
                     onChange={e => setSA(s => ({ ...s, cgpa: e.target.value }))}
                     className="rounded-xl" />
-                  <p className="text-xs text-slate-400">Enter your current CGPA (0.00 – 10.00)</p>
+                  <p className="text-xs text-slate-400">
+                    {!PG_PROGRAMS.has(sA.program) && sA.yearOfStudy === 1
+                      ? 'UG 1st years: enter 0.00'
+                      : PG_PROGRAMS.has(sA.program) && sA.yearOfStudy === 1
+                      ? 'PG 1st years: enter your UG CGPA'
+                      : 'Enter your current semester CGPA (0.00 – 10.00)'}
+                  </p>
                 </div>
 
                 {/* Career Aspiration */}

@@ -5,51 +5,63 @@ import { ExamResult } from '@/lib/models/ExamResult';
 import { CodingTestSubmission } from '@/lib/models/CodingTestSubmission';
 import { User } from '@/lib/models/User';
 
-// Resolves userId (string or ObjectId) → user document
-const APT_USER_LOOKUP = [
-  { $addFields: { _uid: { $toObjectId: '$userId' } } },
+// Pass mark used across all dashboards ("below 60%" = at risk)
+const PASS_MARK = 60;
+
+// Joins the owning user (id stored as ObjectId or string) and keeps only active students,
+// so every figure here tallies with the dashboards' "Total Students" count.
+const withActiveStudent = (idField: string) => [
+  { $addFields: { _uid: { $convert: { input: `$${idField}`, to: 'objectId', onError: null, onNull: null } } } },
   { $lookup: { from: 'users', localField: '_uid', foreignField: '_id', as: 'user' } },
   { $unwind: { path: '$user', preserveNullAndEmptyArrays: false } },
+  { $match: { 'user.role': 'student', 'user.isActive': true } },
 ];
 
-// ExamResult.userId is already ObjectId
-const EXAM_USER_LOOKUP = [
-  { $lookup: { from: 'users', localField: 'userId', foreignField: '_id', as: 'user' } },
-  { $unwind: { path: '$user', preserveNullAndEmptyArrays: false } },
-];
+const CODING_PCT = { $multiply: [{ $divide: ['$obtainedMarks', '$totalMarks'] }, 100] };
 
-const CODING_USER_LOOKUP = [
-  { $addFields: { _sid: { $toObjectId: '$studentId' } } },
-  { $lookup: { from: 'users', localField: '_sid', foreignField: '_id', as: 'user' } },
-  { $unwind: { path: '$user', preserveNullAndEmptyArrays: false } },
-];
+const pctGroup = (key: any) => ({
+  $group: { _id: key, avg: { $avg: '$percentage' }, count: { $sum: 1 }, students: { $addToSet: '$user._id' } },
+});
+const codingGroup = (key: any) => ({
+  $group: {
+    _id: key, avg: { $avg: CODING_PCT }, count: { $sum: 1 },
+    correct: { $sum: { $cond: [{ $gt: ['$obtainedMarks', 0] }, 1, 0] } },
+    students: { $addToSet: '$user._id' },
+  },
+});
 
-// Merges two {key → {examAvg, examAttempts, students, codingAvg, codingSubmissions}} maps
-function mergePerfMap(
-  base: Record<string, any>,
-  extra: any[],
-  keyField: string,
-  type: 'exam' | 'coding',
-  makeEntry: (r: any) => any,
+type GroupRow = { _id: any; avg: number; count: number; correct?: number; students: any[] };
+
+// Combines per-key exam / aptitude / coding groups. Exam and aptitude are kept separate
+// (examAvg is exam results only); `students` is the number of distinct students across all three.
+function buildBreakdown(
+  exam: GroupRow[], apt: GroupRow[], coding: GroupRow[],
+  keyOf: (id: any) => string | null,
+  makeBase: (id: any) => Record<string, any>,
 ) {
-  extra.forEach((r: any) => {
-    const key = r._id?.[keyField] ?? r._id ?? '—';
-    if (!key || key === 'Unknown' || key === '') return;
-    if (!base[key]) base[key] = makeEntry(r);
-    if (type === 'exam') {
-      // weighted average with existing examAvg
-      const existAttempts = base[key].examAttempts || 0;
-      const newAttempts   = r.attempts || 0;
-      const total = existAttempts + newAttempts;
-      base[key].examAvg      = total ? Math.round((base[key].examAvg * existAttempts + (r.examAvg || 0) * newAttempts) / total) : 0;
-      base[key].examAttempts = total;
-      base[key].students     = Math.max(base[key].students, r.students?.length ?? 0);
-    } else {
-      base[key].codingAvg        = Math.round(r.codingAvg || 0);
-      base[key].codingSubmissions = r.submissions || 0;
-      base[key].students         = Math.max(base[key].students, r.students?.length ?? 0);
+  const map: Record<string, any> = {};
+  const entry = (r: GroupRow) => {
+    const key = keyOf(r._id);
+    if (!key) return null;
+    if (!map[key]) {
+      map[key] = {
+        ...makeBase(r._id),
+        examAvg: 0, examAttempts: 0,
+        aptitudeAvg: 0, aptitudeAttempts: 0,
+        codingAvg: 0, codingSubmissions: 0, codingCorrect: 0,
+        _students: new Set<string>(),
+      };
     }
+    r.students.forEach(s => map[key]._students.add(String(s)));
+    return map[key];
+  };
+  exam.forEach(r => { const e = entry(r); if (e) { e.examAvg = Math.round(r.avg || 0); e.examAttempts = r.count; } });
+  apt.forEach(r => { const e = entry(r); if (e) { e.aptitudeAvg = Math.round(r.avg || 0); e.aptitudeAttempts = r.count; } });
+  coding.forEach(r => {
+    const e = entry(r);
+    if (e) { e.codingAvg = Math.round(r.avg || 0); e.codingSubmissions = r.count; e.codingCorrect = r.correct || 0; }
   });
+  return Object.values(map).map(({ _students, ...rest }) => ({ ...rest, students: _students.size }));
 }
 
 export async function GET(request: NextRequest) {
@@ -75,60 +87,57 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    const aptMatch    = studentIds ? [{ $match: { userId:    { $in: studentIds.map(id => id.toString()) } } }] : [];
-    const examMatch   = studentIds ? [{ $match: { userId:    { $in: studentIds } } }] : [];
-    const codingMatch = studentIds ? [{ $match: { studentId: { $in: studentIds.map(id => id.toString()) } } }] : [];
+    // Ids may be stored as ObjectId or string — match both forms
+    const scope = (field: string) => studentIds
+      ? [{ $match: { [field]: { $in: [...studentIds, ...studentIds.map(id => id.toString())] } } }]
+      : [];
+    const EXAM   = [...scope('userId'),    ...withActiveStudent('userId')];
+    const APT    = [...scope('userId'),    ...withActiveStudent('userId')];
+    const CODING = [...scope('studentId'), { $match: { totalMarks: { $gt: 0 } } }, ...withActiveStudent('studentId')];
 
     // ── Overview ──────────────────────────────────────────────────────────────
-    // Combine AptitudeResult + ExamResult for overview averages
-    const [aptAgg, examAgg] = await Promise.all([
+    const [examAgg, aptAgg, firstAttemptAgg, codingAgg, studentPassAgg] = await Promise.all([
+      ExamResult.aggregate([
+        ...EXAM,
+        { $group: { _id: null, avg: { $avg: '$percentage' }, count: { $sum: 1 }, pass: { $sum: { $cond: [{ $gte: ['$percentage', PASS_MARK] }, 1, 0] } } } },
+      ]),
       AptitudeResult.aggregate([
-        ...aptMatch,
-        { $group: { _id: null, avg: { $avg: '$percentage' }, count: { $sum: 1 }, pass: { $sum: { $cond: [{ $gte: ['$percentage', 50] }, 1, 0] } } } },
+        ...APT,
+        { $group: { _id: null, avg: { $avg: '$percentage' }, count: { $sum: 1 } } },
       ]),
       ExamResult.aggregate([
-        ...examMatch,
-        { $group: { _id: null, avg: { $avg: '$percentage' }, count: { $sum: 1 }, pass: { $sum: { $cond: [{ $gte: ['$percentage', 50] }, 1, 0] } } } },
+        ...EXAM,
+        { $sort: { date: 1, createdAt: 1 } },
+        { $group: { _id: { userId: '$userId', courseId: '$courseId' }, firstPct: { $first: '$percentage' } } },
+        { $group: { _id: null, avgFirstAttempt: { $avg: '$firstPct' } } },
+      ]),
+      CodingTestSubmission.aggregate([
+        ...CODING,
+        { $group: { _id: null, avgPct: { $avg: CODING_PCT }, totalSubmissions: { $sum: 1 } } },
+      ]),
+      ExamResult.aggregate([
+        ...EXAM,
+        { $group: { _id: '$userId', bestPct: { $max: '$percentage' } } },
+        { $facet: {
+          all:    [{ $count: 'n' }],
+          passed: [{ $match: { bestPct: { $gte: PASS_MARK } } }, { $count: 'n' }],
+        }},
       ]),
     ]);
 
-    const a  = aptAgg[0]  || {};
-    const ex = examAgg[0] || {};
-    const totalAttempts = (a.count || 0) + (ex.count || 0);
-    const examAvgAll    = totalAttempts
-      ? Math.round(((a.avg || 0) * (a.count || 0) + (ex.avg || 0) * (ex.count || 0)) / totalAttempts)
-      : 0;
-
-    const firstAttemptAgg = await ExamResult.aggregate([
-      ...examMatch,
-      { $sort: { date: 1, createdAt: 1 } },
-      { $group: { _id: { userId: '$userId', courseId: '$courseId' }, firstPct: { $first: '$percentage' } } },
-      { $group: { _id: null, avgFirstAttempt: { $avg: '$firstPct' } } },
-    ]);
-
-    const codingAgg = await CodingTestSubmission.aggregate([
-      ...codingMatch,
-      { $group: { _id: null, avgPct: { $avg: { $cond: [{ $gt: ['$totalMarks', 0] }, { $multiply: [{ $divide: ['$obtainedMarks', '$totalMarks'] }, 100] }, 0] } }, totalSubmissions: { $sum: 1 } } },
-    ]);
-
-    const studentPassAgg = await ExamResult.aggregate([
-      ...examMatch,
-      { $group: { _id: '$userId', bestPct: { $max: '$percentage' } } },
-      { $facet: {
-        all:    [{ $count: 'n' }],
-        passed: [{ $match: { bestPct: { $gte: 50 } } }, { $count: 'n' }],
-      }},
-    ]);
-
+    const ex = examAgg[0]         || {};
+    const a  = aptAgg[0]          || {};
     const fe = firstAttemptAgg[0] || {};
     const c  = codingAgg[0]       || {};
     const sp = studentPassAgg[0]  || {};
 
     const overview = {
-      examAvgAll,
+      examAvgAll:             Math.round(ex.avg || 0),
       examAvgFirstAttempt:    Math.round(fe.avgFirstAttempt || 0),
-      examTotalAttempts:      totalAttempts,
-      examPassRate:           totalAttempts ? Math.round(((a.pass || 0) + (ex.pass || 0)) / totalAttempts * 100) : 0,
+      examTotalAttempts:      ex.count || 0,
+      examPassRate:           ex.count ? Math.round((ex.pass || 0) / ex.count * 100) : 0,
+      aptitudeAvg:            Math.round(a.avg || 0),
+      aptitudeAttempts:       a.count || 0,
       studentsAttempted:      sp.all?.[0]?.n    || 0,
       studentsPassed:         sp.passed?.[0]?.n || 0,
       codingAvg:              Math.round(c.avgPct || 0),
@@ -136,99 +145,47 @@ export async function GET(request: NextRequest) {
     };
 
     // ── Program-wise ──────────────────────────────────────────────────────────
-    const [aptByProg, examByProg, codingByProg] = await Promise.all([
-      AptitudeResult.aggregate([
-        ...APT_USER_LOOKUP,
-        { $group: { _id: { $ifNull: ['$user.program', ''] }, examAvg: { $avg: '$percentage' }, attempts: { $sum: 1 }, students: { $addToSet: '$user._id' } } },
-      ]),
-      ExamResult.aggregate([
-        ...EXAM_USER_LOOKUP,
-        { $group: { _id: { $ifNull: ['$user.program', ''] }, examAvg: { $avg: '$percentage' }, attempts: { $sum: 1 }, students: { $addToSet: '$user._id' } } },
-      ]),
-      CodingTestSubmission.aggregate([
-        { $match: { totalMarks: { $gt: 0 } } },
-        ...CODING_USER_LOOKUP,
-        { $group: { _id: { $ifNull: ['$user.program', '$program', ''] }, codingAvg: { $avg: { $multiply: [{ $divide: ['$obtainedMarks', '$totalMarks'] }, 100] } }, submissions: { $sum: 1 }, students: { $addToSet: '$user._id' } } },
-      ]),
+    const progKey = { $ifNull: ['$user.program', ''] };
+    const [examByProg, aptByProg, codingByProg] = await Promise.all([
+      ExamResult.aggregate([...EXAM, pctGroup(progKey)]),
+      AptitudeResult.aggregate([...APT, pctGroup(progKey)]),
+      CodingTestSubmission.aggregate([...CODING, codingGroup(progKey)]),
     ]);
-
-    const programMap: Record<string, any> = {};
-    const makeProgEntry = (r: any) => ({ program: r._id, examAvg: 0, examAttempts: 0, students: 0, codingAvg: 0, codingSubmissions: 0 });
-    mergePerfMap(programMap, aptByProg,    '_id', 'exam',   makeProgEntry);
-    mergePerfMap(programMap, examByProg,   '_id', 'exam',   makeProgEntry);
-    mergePerfMap(programMap, codingByProg, '_id', 'coding', makeProgEntry);
-    const byProgram = Object.values(programMap).sort((a: any, b: any) => String(a.program).localeCompare(String(b.program)));
+    const byProgram = buildBreakdown(examByProg, aptByProg, codingByProg,
+      id => (id && id !== 'Unknown' ? String(id) : null),
+      id => ({ program: id }),
+    ).sort((x: any, y: any) => String(x.program).localeCompare(String(y.program)));
 
     // ── Batch-wise ────────────────────────────────────────────────────────────
-    const batchFilter = { 'user.batch': { $exists: true, $ne: '' } };
-    const [aptByBatch, examByBatch, codingByBatch] = await Promise.all([
-      AptitudeResult.aggregate([
-        ...APT_USER_LOOKUP, { $match: batchFilter },
-        { $group: { _id: '$user.batch', examAvg: { $avg: '$percentage' }, attempts: { $sum: 1 }, students: { $addToSet: '$user._id' } } },
-      ]),
-      ExamResult.aggregate([
-        ...EXAM_USER_LOOKUP, { $match: batchFilter },
-        { $group: { _id: '$user.batch', examAvg: { $avg: '$percentage' }, attempts: { $sum: 1 }, students: { $addToSet: '$user._id' } } },
-      ]),
-      CodingTestSubmission.aggregate([
-        { $match: { totalMarks: { $gt: 0 } } },
-        ...CODING_USER_LOOKUP, { $match: batchFilter },
-        { $group: { _id: '$user.batch', codingAvg: { $avg: { $multiply: [{ $divide: ['$obtainedMarks', '$totalMarks'] }, 100] } }, submissions: { $sum: 1 }, students: { $addToSet: '$user._id' } } },
-      ]),
+    const batchFilter = { $match: { 'user.batch': { $exists: true, $ne: '' } } };
+    const [examByBatch, aptByBatch, codingByBatch] = await Promise.all([
+      ExamResult.aggregate([...EXAM, batchFilter, pctGroup('$user.batch')]),
+      AptitudeResult.aggregate([...APT, batchFilter, pctGroup('$user.batch')]),
+      CodingTestSubmission.aggregate([...CODING, batchFilter, codingGroup('$user.batch')]),
     ]);
-
-    const batchMap: Record<string, any> = {};
-    const makeBatchEntry = (r: any) => ({ batch: r._id, examAvg: 0, examAttempts: 0, students: 0, codingAvg: 0, codingSubmissions: 0 });
-    mergePerfMap(batchMap, aptByBatch,    '_id', 'exam',   makeBatchEntry);
-    mergePerfMap(batchMap, examByBatch,   '_id', 'exam',   makeBatchEntry);
-    mergePerfMap(batchMap, codingByBatch, '_id', 'coding', makeBatchEntry);
-    const byBatch = Object.values(batchMap).sort((a: any, b: any) => String(a.batch).localeCompare(String(b.batch)));
+    const byBatch = buildBreakdown(examByBatch, aptByBatch, codingByBatch,
+      id => (id ? String(id) : null),
+      id => ({ batch: id }),
+    ).sort((x: any, y: any) => String(x.batch).localeCompare(String(y.batch)));
 
     // ── Section-wise ──────────────────────────────────────────────────────────
-    const secFilter = { 'user.section': { $exists: true, $ne: '' } };
-    const secGroup  = { program: { $ifNull: ['$user.program', '—'] }, year: { $ifNull: ['$user.year', 0] }, section: '$user.section' };
-    const [aptBySec, examBySec, codingBySec] = await Promise.all([
-      AptitudeResult.aggregate([
-        ...APT_USER_LOOKUP, { $match: secFilter },
-        { $group: { _id: secGroup, examAvg: { $avg: '$percentage' }, attempts: { $sum: 1 }, students: { $addToSet: '$user._id' } } },
-      ]),
-      ExamResult.aggregate([
-        ...EXAM_USER_LOOKUP, { $match: secFilter },
-        { $group: { _id: secGroup, examAvg: { $avg: '$percentage' }, attempts: { $sum: 1 }, students: { $addToSet: '$user._id' } } },
-      ]),
-      CodingTestSubmission.aggregate([
-        { $match: { section: { $exists: true, $ne: '' }, totalMarks: { $gt: 0 } } },
-        ...CODING_USER_LOOKUP,
-        { $group: { _id: { program: { $ifNull: ['$user.program', '$program', '—'] }, year: { $ifNull: ['$user.year', '$year', 0] }, section: { $ifNull: ['$user.section', '$section', '—'] } }, codingAvg: { $avg: { $multiply: [{ $divide: ['$obtainedMarks', '$totalMarks'] }, 100] } }, submissions: { $sum: 1 }, students: { $addToSet: '$user._id' } } },
-      ]),
+    const secFilter = { $match: { 'user.section': { $exists: true, $ne: '' } } };
+    const secKey    = { program: { $ifNull: ['$user.program', '—'] }, year: { $ifNull: ['$user.year', 0] }, section: '$user.section' };
+    const [examBySec, aptBySec, codingBySec] = await Promise.all([
+      ExamResult.aggregate([...EXAM, secFilter, pctGroup(secKey)]),
+      AptitudeResult.aggregate([...APT, secFilter, pctGroup(secKey)]),
+      CodingTestSubmission.aggregate([...CODING, secFilter, codingGroup(secKey)]),
     ]);
-
-    const secKey = (k: any) => `${k.program}|${k.year}|${k.section}`;
-    const sectionMap: Record<string, any> = {};
-    const makeSecEntry = (r: any) => ({ program: r._id?.program || '—', year: r._id?.year || '—', section: r._id?.section || '—', examAvg: 0, examAttempts: 0, students: 0, codingAvg: 0, codingSubmissions: 0 });
-    [...aptBySec, ...examBySec].forEach((r: any) => {
-      const key = secKey(r._id);
-      if (!sectionMap[key]) sectionMap[key] = makeSecEntry(r);
-      const existAtt = sectionMap[key].examAttempts || 0;
-      const newAtt   = r.attempts || 0;
-      const total    = existAtt + newAtt;
-      sectionMap[key].examAvg      = total ? Math.round((sectionMap[key].examAvg * existAtt + (r.examAvg || 0) * newAtt) / total) : 0;
-      sectionMap[key].examAttempts = total;
-      sectionMap[key].students     = Math.max(sectionMap[key].students, r.students?.length ?? 0);
-    });
-    codingBySec.forEach((r: any) => {
-      const key = secKey(r._id);
-      if (!sectionMap[key]) sectionMap[key] = makeSecEntry(r);
-      sectionMap[key].codingAvg        = Math.round(r.codingAvg || 0);
-      sectionMap[key].codingSubmissions = r.submissions || 0;
-      sectionMap[key].students         = Math.max(sectionMap[key].students, r.students?.length ?? 0);
-    });
-    const bySection = Object.values(sectionMap).sort((a: any, b: any) =>
-      String(a.program).localeCompare(String(b.program)) || (Number(a.year) - Number(b.year)) || String(a.section).localeCompare(String(b.section))
+    const bySection = buildBreakdown(examBySec, aptBySec, codingBySec,
+      id => `${id?.program}|${id?.year}|${id?.section}`,
+      id => ({ program: id?.program || '—', year: id?.year || '—', section: id?.section || '—' }),
+    ).sort((x: any, y: any) =>
+      String(x.program).localeCompare(String(y.program)) || (Number(x.year) - Number(y.year)) || String(x.section).localeCompare(String(y.section))
     );
 
     // ── Attempt-wise (from ExamResult — AI scheduled tests) ──────────────────
     const attemptSeries = await ExamResult.aggregate([
+      ...EXAM,
       { $sort: { date: 1, createdAt: 1 } },
       { $group: { _id: { userId: '$userId', courseId: '$courseId' }, percentages: { $push: '$percentage' } } },
       { $unwind: { path: '$percentages', includeArrayIndex: 'attemptIdx' } },

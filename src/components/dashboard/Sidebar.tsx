@@ -70,7 +70,7 @@ function NavContent({
     { name: 'Strategic Dashboard', icon: BarChart2,     href: '/dashboard/dean' },
     { name: 'Reports',             icon: Download,      href: '/dashboard/dean/reports' },
     { name: 'Placement Updates',   icon: Briefcase,     href: '/dashboard/dean/placements',      isNew: true },
-    { name: 'AI Test Results',     icon: Sparkles,      href: '/dashboard/ai-test-results',      isNew: true },
+    { name: 'Technical Test Results',     icon: Sparkles,      href: '/dashboard/ai-test-results',      isNew: true },
     { name: 'Coding Test Results', icon: Code2,         href: '/dashboard/coding-test/results',  isNew: true },
     { name: 'Student Management',  icon: UserCog,       href: '/dashboard/admin/students' },
   ];
@@ -79,8 +79,7 @@ function NavContent({
     { name: 'Strategic Dashboard', icon: BarChart2,     href: '/dashboard/dean' },
     { name: 'Reports',             icon: Download,      href: '/dashboard/dean/reports' },
     { name: 'Placement Updates',   icon: Briefcase,     href: '/dashboard/dean/placements',      isNew: true },
-    { name: 'Report Placement',    icon: Briefcase,     href: '/dashboard/placements',           isNew: true },
-    { name: 'AI Test Results',     icon: Sparkles,      href: '/dashboard/ai-test-results',      isNew: true },
+    { name: 'Technical Test Results',     icon: Sparkles,      href: '/dashboard/ai-test-results',      isNew: true },
     { name: 'Coding Test Results', icon: Code2,         href: '/dashboard/coding-test/results',  isNew: true },
     { name: 'Student Management',  icon: UserCog,       href: '/dashboard/admin/students' },
   ];
@@ -174,8 +173,10 @@ function NavContent({
       {/* User + logout */}
       <div className="p-4 border-t border-slate-200 space-y-3 flex-shrink-0">
         <div className="px-4 py-3 bg-slate-50 rounded-xl border border-slate-200">
-          <p className="text-sm font-semibold text-slate-900 truncate">{user.name}</p>
-          <p className="text-xs text-slate-500 capitalize">{user.role}</p>
+          <p className="text-sm font-semibold text-slate-900 truncate">
+            {user.name}{['hod','dean','deputy_dean','pro_vc'].includes(user.role) ? ' FSH' : ''}
+          </p>
+          <p className="text-xs text-slate-500 capitalize">{user.role.replace('_', ' ')}</p>
         </div>
         <Button
           variant="ghost"

@@ -19,11 +19,21 @@ import { useToast } from '@/hooks/use-toast';
 import {
   Upload, UserPlus, Search, Download, RefreshCw,
   Trash2, KeyRound, CheckCircle2, AlertTriangle,
-  Users, FileSpreadsheet, XCircle, Pencil,
+  Users, FileSpreadsheet, XCircle, Pencil, Wrench,
 } from 'lucide-react';
 
-const PROGRAMS = ['BCA', 'BCA(DS)', 'BCom', 'MSc(ADS)', 'MCom', 'MCA', 'MCA GenAI'];
-const YEARS    = [1, 2, 3];
+const PROGRAMS    = ['BCA', 'BCA(DS)', 'BSc CS', 'BCom', 'MSc(ADS)', 'MSc CS', 'MSc IT', 'MCom', 'MCA', 'MCA GenAI'];
+const YEARS       = [1, 2, 3];
+// 2-year PG programs — batch duration is 2 years, max year of study is 2
+const PG_PROGRAMS = new Set(['MCA', 'MCA GenAI', 'MSc(ADS)', 'MSc CS', 'MSc IT', 'MCom']);
+const PG_BATCH    = '2025-2027';
+
+function yearsForProgram(program: string) {
+  return PG_PROGRAMS.has(program) ? [1, 2] : YEARS;
+}
+function defaultBatchForProgram(program: string) {
+  return PG_PROGRAMS.has(program) ? PG_BATCH : '';
+}
 
 interface Student {
   _id: string;
@@ -65,6 +75,9 @@ export default function StudentManagementPage() {
   const [editStudent,  setEditStudent]  = useState<Student | null>(null);
   const [editData,     setEditData]     = useState<any>(null);
   const [editLoading,  setEditLoading]  = useState(false);
+
+  const [fixingBatch,       setFixingBatch]       = useState(false);
+  const [normalizingBatch,  setNormalizingBatch]  = useState(false);
 
   // Import dialog
   const [importOpen,    setImportOpen]    = useState(false);
@@ -191,6 +204,46 @@ export default function StudentManagementPage() {
     loadStudents();
   };
 
+  const fixPgBatches = async () => {
+    if (!confirm(`This will set batch to "${PG_BATCH}" for ALL MCA, MCA GenAI, MSc(ADS), MSc CS, MSc IT, and MCom students. Continue?`)) return;
+    setFixingBatch(true);
+    try {
+      const res  = await fetch('/api/admin/students', {
+        method:  'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body:    JSON.stringify({ action: 'fix-pg-batches', batch: PG_BATCH }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Fix failed');
+      toast({ title: `Batch fixed for ${data.updated} PG students → ${PG_BATCH}` });
+      loadStudents();
+    } catch (err: any) {
+      toast({ title: err.message, variant: 'destructive' });
+    } finally {
+      setFixingBatch(false);
+    }
+  };
+
+  const normalizeBatches = async () => {
+    if (!confirm('This will fix spacing/format issues in ALL students\' batch fields (e.g. "2025 - 27" → "2025-2027"). Continue?')) return;
+    setNormalizingBatch(true);
+    try {
+      const res  = await fetch('/api/admin/students', {
+        method:  'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body:    JSON.stringify({ action: 'normalize-batches' }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Normalize failed');
+      toast({ title: `Batch format fixed for ${data.updated} student(s)` });
+      loadStudents();
+    } catch (err: any) {
+      toast({ title: err.message, variant: 'destructive' });
+    } finally {
+      setNormalizingBatch(false);
+    }
+  };
+
   const openEdit = (s: Student) => {
     setEditStudent(s);
     setEditData({
@@ -280,6 +333,26 @@ export default function StudentManagementPage() {
           <p className="text-slate-500 mt-1">Register students, manage accounts, and reset passwords.</p>
         </div>
         <div className="flex gap-2 flex-wrap">
+          <Button
+            variant="outline"
+            onClick={fixPgBatches}
+            disabled={fixingBatch}
+            className="rounded-xl gap-2 border-amber-300 text-amber-700 hover:bg-amber-50"
+            title="Set batch to 2025-2027 for all MCA, MCA GenAI, MSc(ADS), MSc CS, MSc IT, MCom students"
+          >
+            {fixingBatch ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Wrench className="h-4 w-4" />}
+            Fix PG Batches
+          </Button>
+          <Button
+            variant="outline"
+            onClick={normalizeBatches}
+            disabled={normalizingBatch}
+            className="rounded-xl gap-2 border-slate-300 text-slate-700 hover:bg-slate-50"
+            title="Fix batch format for all students (e.g. spaces, short years)"
+          >
+            {normalizingBatch ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Wrench className="h-4 w-4" />}
+            Normalize Batches
+          </Button>
           <Button variant="outline" onClick={downloadTemplate} className="rounded-xl gap-2">
             <Download className="h-4 w-4" /> Excel Template
           </Button>
@@ -532,7 +605,12 @@ export default function StudentManagementPage() {
               <Label className="text-xs">Program</Label>
               <select
                 value={newStudent.program}
-                onChange={e => setNewStudent(p => ({ ...p, program: e.target.value }))}
+                onChange={e => {
+                  const prog = e.target.value;
+                  const autoBatch = defaultBatchForProgram(prog);
+                  const safeYear  = PG_PROGRAMS.has(prog) && newStudent.year > 2 ? 2 : newStudent.year;
+                  setNewStudent(p => ({ ...p, program: prog, batch: autoBatch || p.batch, year: safeYear }));
+                }}
                 className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
               >
                 <option value="">Select program</option>
@@ -546,7 +624,7 @@ export default function StudentManagementPage() {
                 onChange={e => setNewStudent(p => ({ ...p, year: parseInt(e.target.value) }))}
                 className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
               >
-                {YEARS.map(y => (
+                {yearsForProgram(newStudent.program).map(y => (
                   <option key={y} value={y}>
                     {y === 1 ? '1st Year' : y === 2 ? '2nd Year' : '3rd Year'}
                   </option>
@@ -620,7 +698,16 @@ export default function StudentManagementPage() {
               </div>
               <div className="space-y-1">
                 <Label className="text-xs">Program</Label>
-                <select value={editData.program} onChange={e => setEditData((p: any) => ({ ...p, program: e.target.value }))} className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm">
+                <select
+                  value={editData.program}
+                  onChange={e => {
+                    const prog = e.target.value;
+                    const autoBatch = defaultBatchForProgram(prog);
+                    const safeYear  = PG_PROGRAMS.has(prog) && editData.year > 2 ? 2 : editData.year;
+                    setEditData((p: any) => ({ ...p, program: prog, batch: autoBatch || p.batch, year: safeYear }));
+                  }}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                >
                   <option value="">Select program</option>
                   {PROGRAMS.map(p => <option key={p} value={p}>{p}</option>)}
                 </select>
@@ -628,7 +715,7 @@ export default function StudentManagementPage() {
               <div className="space-y-1">
                 <Label className="text-xs">Year of Study</Label>
                 <select value={editData.year} onChange={e => setEditData((p: any) => ({ ...p, year: parseInt(e.target.value) }))} className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm">
-                  {[1, 2, 3].map(y => <option key={y} value={y}>{y === 1 ? '1st' : y === 2 ? '2nd' : '3rd'} Year</option>)}
+                  {yearsForProgram(editData.program).map(y => <option key={y} value={y}>{y === 1 ? '1st' : y === 2 ? '2nd' : '3rd'} Year</option>)}
                 </select>
               </div>
             </div>

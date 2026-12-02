@@ -144,15 +144,18 @@ function SetupScreen({ onStart, onStartScheduled }: {
       const userId = user?._id || user?.id || '';
       const res    = await fetch(`/api/exam-results?courseId=${exam._id}&userId=${userId}`);
       const data   = await res.json();
-      const result = Array.isArray(data) ? data[0] : null;
-      if (!result) { alert('No result found for this exam.'); return; }
+      const allResults = Array.isArray(data) ? data : [];
+      if (allResults.length === 0) { alert('No result found for this exam.'); return; }
+      // Use the highest-scoring attempt so a false-violation auto-submit (score=0) doesn't mask a real result
+      const result = allResults.reduce((best: any, r: any) =>
+        (r.percentage ?? 0) > (best.percentage ?? 0) ? r : best, allResults[0]);
 
-      const questions: ExamQuestion[] = (result.questions || []).map((q: any) => ({
+      const questions: ExamQuestion[] = (result.questions || []).map((q: any, qIdx: number) => ({
         question:     q.question     || q.questionText || '',
         options:      Array.isArray(q.options)
                         ? q.options.map((o: any) => typeof o === 'string' ? o : o.text)
                         : [],
-        correctIndex: q.correctIndex ?? result.correctAnswers?.[result.questions.indexOf(q)] ?? 0,
+        correctIndex: q.correctIndex ?? result.correctAnswers?.[qIdx] ?? 0,
         explanation:  q.explanation  || '',
         topic:        q.topic        || '',
         section:      q.section      || '',
@@ -332,11 +335,26 @@ function SetupScreen({ onStart, onStartScheduled }: {
           ) : (
             <div className="space-y-3">
               {scheduledExams.filter(e => !e.alreadyAttempted).map((exam: any) => {
+                const now = new Date();
                 const isPast = exam.deadlineDate
-                  ? new Date(`${exam.deadlineDate}T${exam.deadlineTime || '23:59'}:00`) < new Date()
+                  ? new Date(`${exam.deadlineDate}T${exam.deadlineTime || '23:59'}:00+05:30`) < now
                   : false;
+                const startAt = exam.examDate && exam.startTime
+                  ? new Date(`${exam.examDate}T${exam.startTime}:00+05:30`)
+                  : null;
+                const isUpcoming = startAt ? startAt > now : false;
+
+                // Format the opening time nicely for the lock message
+                const opensAt = startAt
+                  ? startAt.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true })
+                  : '';
+
                 return (
-                <Card key={exam._id} className={`shadow-sm transition-shadow ${isPast ? 'border-red-200 opacity-75' : 'border-indigo-200 hover:shadow-md'}`}>
+                <Card key={exam._id} className={`shadow-sm transition-shadow ${
+                  isPast     ? 'border-red-200 opacity-75'
+                  : isUpcoming ? 'border-amber-200 bg-amber-50/30'
+                  : 'border-indigo-200 hover:shadow-md'
+                }`}>
                   <CardContent className="pt-5 pb-5">
                     <div className="flex items-start justify-between gap-4 flex-wrap">
                       <div className="space-y-1.5 flex-1 min-w-0">
@@ -344,30 +362,35 @@ function SetupScreen({ onStart, onStartScheduled }: {
                           <h3 className="font-semibold text-slate-900">{exam.title}</h3>
                           {isPast
                             ? <Badge className="bg-red-100 text-red-700 border-red-200 text-[10px]">Deadline Passed</Badge>
-                            : <Badge className="bg-indigo-100 text-indigo-700 border-indigo-200 text-[10px]">Pending</Badge>}
+                            : isUpcoming
+                              ? <Badge className="bg-amber-100 text-amber-700 border-amber-200 text-[10px]">⏳ Not Started Yet</Badge>
+                              : <Badge className="bg-indigo-100 text-indigo-700 border-indigo-200 text-[10px]">Pending</Badge>}
                         </div>
                         {exam.subject && exam.subject !== exam.title && <p className="text-sm text-slate-500">{exam.subject}</p>}
                         <div className="flex flex-wrap gap-3 text-xs text-slate-500">
                           {exam.examDate && <span>📅 {new Intl.DateTimeFormat('en-GB').format(new Date(exam.examDate))}</span>}
-                          {exam.startTime && <span>🕐 {exam.startTime}</span>}
+                          {exam.startTime && <span>🕐 Starts: {exam.startTime}</span>}
                           {exam.deadlineDate && <span className="text-red-500">⏰ Deadline: {new Intl.DateTimeFormat('en-GB').format(new Date(exam.deadlineDate))} {exam.deadlineTime || ''}</span>}
                           <span>⏱ {exam.durationMins} min</span>
                           <span>📝 {exam.totalQuestions} questions</span>
                           <span>⭐ {exam.totalMarks} marks</span>
                         </div>
-                        {isPast && <p className="text-xs text-red-500">The deadline for this test has passed.</p>}
+                        {isPast    && <p className="text-xs text-red-500">The deadline for this test has passed.</p>}
+                        {isUpcoming && <p className="text-xs text-amber-600 font-medium">🔒 This test opens at {opensAt}. You cannot start it before the scheduled time.</p>}
                       </div>
                       {isPast
                         ? <Button disabled variant="outline" className="rounded-xl gap-2 flex-shrink-0">🔒 Locked</Button>
-                        : <Button
-                            onClick={() => handleStartScheduled(exam)}
-                            disabled={starting === exam._id}
-                            className="rounded-xl gap-2 flex-shrink-0 bg-indigo-600 hover:bg-indigo-700 text-white"
-                          >
-                            {starting === exam._id
-                              ? <><Loader2 className="h-4 w-4 animate-spin" /> Starting…</>
-                              : <><ChevronRight className="h-4 w-4" /> Start Test</>}
-                          </Button>}
+                        : isUpcoming
+                          ? <Button disabled variant="outline" className="rounded-xl gap-2 flex-shrink-0 border-amber-300 text-amber-700">⏳ Opens at {opensAt}</Button>
+                          : <Button
+                              onClick={() => handleStartScheduled(exam)}
+                              disabled={starting === exam._id}
+                              className="rounded-xl gap-2 flex-shrink-0 bg-indigo-600 hover:bg-indigo-700 text-white"
+                            >
+                              {starting === exam._id
+                                ? <><Loader2 className="h-4 w-4 animate-spin" /> Starting…</>
+                                : <><ChevronRight className="h-4 w-4" /> Start Test</>}
+                            </Button>}
                     </div>
                   </CardContent>
                 </Card>
@@ -410,7 +433,7 @@ function SetupScreen({ onStart, onStartScheduled }: {
             const now = new Date();
             const isPastDeadline = (e: any) => {
               if (!e.deadlineDate) return false;
-              const dl = new Date(`${e.deadlineDate}T${e.deadlineTime || '23:59'}:00`);
+              const dl = new Date(`${e.deadlineDate}T${e.deadlineTime || '23:59'}:00+05:30`);
               return dl < now;
             };
             const locked    = scheduledExams.filter(e => !e.alreadyAttempted && isPastDeadline(e) && !e.hasReAttemptPermission).sort(byRecent);
@@ -822,10 +845,8 @@ function ExamScreen({ examData, totalSeconds, onComplete }: {
     };
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
-    window.addEventListener('blur', handleViolation);
     return () => {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
-      window.removeEventListener('blur', handleViolation);
     };
   }, [submitExam]);
 

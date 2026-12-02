@@ -29,7 +29,7 @@ const CodingTestSchema = new mongoose.Schema({
     title:       { type: String, required: true },
     description: { type: String, required: true },
     difficulty:  { type: String, enum: ['easy','medium','hard'], default: 'medium' },
-    language:    { type: String, default: 'javascript' }, // default/required language
+    language:    { type: String, default: 'python' }, // default/required language
     examples: [{
       input:       { type: String },
       output:      { type: String },

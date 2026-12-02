@@ -4,12 +4,24 @@ import { useRouter } from 'next/navigation';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import {
+  Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter,
+} from '@/components/ui/dialog';
+import {
+  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
+} from '@/components/ui/select';
 import {
   BookOpen, Code, UserCircle, Bell, MessageSquare,
-  Trophy, Brain, CheckCircle2,
+  Trophy, Brain, CheckCircle2, Pencil, Loader2, GraduationCap,
 } from 'lucide-react';
-import { getCurrentUser, User, TeacherFeedback } from '@/lib/mock-db';
+import { getCurrentUser, setCurrentUser, User, TeacherFeedback } from '@/lib/mock-db';
 import Link from 'next/link';
+
+const PROGRAMS = ['BCA','BCA(DS)','BSc CS','BCom','MSc(ADS)','MSc CS','MSc IT','MCom','MCA','MCA GenAI'];
+const PG_PROGRAMS = new Set(['MCA','MCA GenAI','MSc(ADS)','MSc CS','MSc IT','MCom']);
+const SECTIONS = ['A','B','C','D','E','F','G','H','I','J'];
 
 // Local types for API responses — avoids implicit any
 interface ExamAttempt     { percentage: number }
@@ -19,6 +31,9 @@ export default function DashboardOverview() {
   const router = useRouter();
   const [user, setUser]           = useState<User | null>(null);
   const [feedbacks, setFeedbacks] = useState<TeacherFeedback[]>([]);
+  const [editOpen, setEditOpen]   = useState(false);
+  const [saving, setSaving]       = useState(false);
+  const [editForm, setEditForm]   = useState({ name: '', email: '', program: '', year: '', section: '', batch: '', cgpa: '' });
   const [stats, setStats]         = useState({
     quizzesTaken: 0, codingDone: 0, logsCount: 0,
     examsTaken: 0, aptitudeTaken: 0, examAvg: 0, aptitudeAvg: 0,
@@ -66,6 +81,47 @@ export default function DashboardOverview() {
     })();
   }, [router]);
 
+  const openEdit = async () => {
+    const uid = (user as any)?._id || (user as any)?.id;
+    // Fetch fresh data from DB so all fields are current
+    let fresh: any = user;
+    try {
+      const res = await fetch(`/api/users/${uid}`);
+      if (res.ok) fresh = await res.json();
+    } catch { /* fall back to local user */ }
+    setEditForm({
+      name:    fresh?.name    || '',
+      email:   fresh?.email   || '',
+      program: fresh?.program || '',
+      year:    String(fresh?.year || ''),
+      section: fresh?.section || '',
+      batch:   fresh?.batch   || '',
+      cgpa:    fresh?.cgpa != null ? String(fresh.cgpa) : '',
+    });
+    setEditOpen(true);
+  };
+
+  const saveProfile = async () => {
+    if (!user) return;
+    setSaving(true);
+    try {
+      const uid = (user as any)._id || (user as any).id;
+      const res = await fetch('/api/users', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId: uid, ...editForm, cgpa: editForm.cgpa !== '' ? parseFloat(editForm.cgpa) : undefined }),
+      });
+      if (!res.ok) throw new Error((await res.json()).error || 'Update failed');
+      const updated = await res.json();
+      // Persist the session copy so the change survives a reload
+      setCurrentUser({ ...(getCurrentUser() as any), ...updated });
+      setUser((prev: any) => ({ ...prev, ...updated }));
+      setEditOpen(false);
+    } catch (e: any) {
+      alert(e.message);
+    } finally { setSaving(false); }
+  };
+
   if (!user || user.role === 'teacher') return null;
 
   return (
@@ -81,6 +137,113 @@ export default function DashboardOverview() {
           <Link href="/dashboard/study"><BookOpen className="mr-2 h-4 w-4" />Manage Study Logs</Link>
         </Button>
       </div>
+
+      {/* Edit Profile Dialog */}
+      <Dialog open={editOpen} onOpenChange={setEditOpen}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2"><UserCircle className="h-5 w-5 text-indigo-500" /> Edit Profile</DialogTitle>
+            <DialogDescription>Update your personal and academic information.</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 py-2">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label>Full Name</Label>
+                <Input value={editForm.name} onChange={e => setEditForm(f => ({ ...f, name: e.target.value }))} className="rounded-xl" />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Email</Label>
+                <Input type="email" value={editForm.email} onChange={e => setEditForm(f => ({ ...f, email: e.target.value }))} className="rounded-xl" />
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <Label>Program</Label>
+              <Select value={editForm.program} onValueChange={v => setEditForm(f => ({ ...f, program: v, year: '' }))}>
+                <SelectTrigger className="rounded-xl"><SelectValue placeholder="Select program" /></SelectTrigger>
+                <SelectContent>
+                  {PROGRAMS.map(p => <SelectItem key={p} value={p}>{p}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1.5">
+              <Label>CGPA</Label>
+              <Input
+                type="number" min="0" max="10" step="0.01"
+                placeholder={!PG_PROGRAMS.has(editForm.program) && editForm.year === '1' ? '0.00' : 'e.g. 7.85'}
+                value={editForm.cgpa}
+                onChange={e => setEditForm(f => ({ ...f, cgpa: e.target.value }))}
+                className="rounded-xl"
+              />
+              <p className="text-xs text-slate-400">
+                {!PG_PROGRAMS.has(editForm.program) && editForm.year === '1'
+                  ? 'UG 1st years: enter 0.00'
+                  : PG_PROGRAMS.has(editForm.program) && editForm.year === '1'
+                  ? 'PG 1st years: enter your UG CGPA'
+                  : 'Enter your current semester CGPA (0.00 – 10.00)'}
+              </p>
+            </div>
+            <div className="grid grid-cols-3 gap-3">
+              <div className="space-y-1.5">
+                <Label>Year</Label>
+                <Select value={editForm.year} onValueChange={v => setEditForm(f => ({ ...f, year: v }))}>
+                  <SelectTrigger className="rounded-xl"><SelectValue placeholder="Year" /></SelectTrigger>
+                  <SelectContent>
+                    {(PG_PROGRAMS.has(editForm.program) ? [1,2] : [1,2,3]).map(y =>
+                      <SelectItem key={y} value={String(y)}>{y === 1 ? '1st' : y === 2 ? '2nd' : '3rd'} Year</SelectItem>
+                    )}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label>Section</Label>
+                <Select value={editForm.section} onValueChange={v => setEditForm(f => ({ ...f, section: v }))}>
+                  <SelectTrigger className="rounded-xl"><SelectValue placeholder="Section" /></SelectTrigger>
+                  <SelectContent>
+                    {SECTIONS.map(s => <SelectItem key={s} value={s}>{s}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label>Batch</Label>
+                <Input placeholder="e.g. 2023-2026" value={editForm.batch} onChange={e => setEditForm(f => ({ ...f, batch: e.target.value }))} className="rounded-xl" />
+              </div>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setEditOpen(false)} className="rounded-xl">Cancel</Button>
+            <Button onClick={saveProfile} disabled={saving} className="rounded-xl bg-indigo-600 hover:bg-indigo-700 gap-2">
+              {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : null} Save Changes
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Profile Card */}
+      <Card className="border-none shadow-lg bg-gradient-to-br from-white to-indigo-50">
+        <CardContent className="pt-5 pb-5">
+          <div className="flex items-center justify-between flex-wrap gap-4">
+            <div className="flex items-center gap-4">
+              <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-indigo-500 to-violet-600 flex items-center justify-center text-white text-xl font-bold shadow-md flex-shrink-0">
+                {(user as any)?.name?.charAt(0)?.toUpperCase() || '?'}
+              </div>
+              <div>
+                <p className="text-lg font-bold text-slate-900">{(user as any)?.name}</p>
+                <p className="text-sm text-slate-500">{(user as any)?.email}</p>
+                <div className="flex flex-wrap gap-1.5 mt-1.5">
+                  {(user as any)?.rollNumber && <Badge variant="outline" className="text-xs font-mono">{(user as any).rollNumber}</Badge>}
+                  {(user as any)?.program    && <Badge className="text-xs bg-indigo-100 text-indigo-700 border-none">{(user as any).program}</Badge>}
+                  {(user as any)?.year       && <Badge className="text-xs bg-slate-100 text-slate-600 border-none">Year {(user as any).year}</Badge>}
+                  {(user as any)?.section    && <Badge className="text-xs bg-slate-100 text-slate-600 border-none">Sec {(user as any).section}</Badge>}
+                  {(user as any)?.batch      && <Badge className="text-xs bg-emerald-100 text-emerald-700 border-none">{(user as any).batch}</Badge>}
+                </div>
+              </div>
+            </div>
+            <Button onClick={openEdit} variant="outline" className="rounded-xl gap-2 border-indigo-200 text-indigo-700 hover:bg-indigo-50">
+              <Pencil className="h-3.5 w-3.5" /> Edit Profile
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
 
       {/* Stats grid */}
       <div className="grid gap-4 grid-cols-2 lg:grid-cols-3">

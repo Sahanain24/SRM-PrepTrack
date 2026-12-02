@@ -20,7 +20,7 @@ interface CodingTestSummary {
 
 function isPastDeadline(t: CodingTestSummary) {
   if (!t.deadlineDate) return false;
-  return new Date(`${t.deadlineDate}T${t.deadlineTime || '23:59'}:00`) < new Date();
+  return new Date(`${t.deadlineDate}T${t.deadlineTime || '23:59'}:00+05:30`) < new Date();
 }
 
 export default function StudentCodingTestsPage() {

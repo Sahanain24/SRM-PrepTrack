@@ -54,6 +54,11 @@ export interface CommunicationHistory {
   transcription: string;
   sentiment: string;
   overallFeedback: string;
+  clarityScore?: number;
+  grammarScore?: number;
+  confidenceScore?: number;
+  overallScore?: number;
+  prompt?: string;
   date: string;
 }
 

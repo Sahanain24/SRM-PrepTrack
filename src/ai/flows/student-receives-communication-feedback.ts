@@ -1,6 +1,6 @@
 'use server';
 
-import { ai } from '@/ai/genkit';
+import { ai, withRetry } from '@/ai/genkit';
 import { z } from 'genkit';
 
 // Accepts transcript text (from Web Speech API or manual input)
@@ -18,9 +18,9 @@ const CommunicationFeedbackOutputSchema = z.object({
   confidenceTips:   z.string().describe('Tips to sound more confident and engaging'),
   overallFeedback:  z.string().describe('Encouraging overall summary with top 2 action points'),
   sentiment:        z.enum(['positive', 'neutral', 'negative']),
-  clarityScore:     z.number().min(1).max(10),
-  grammarScore:     z.number().min(1).max(10),
-  confidenceScore:  z.number().min(1).max(10),
+  clarityScore:     z.number().min(0).max(10),
+  grammarScore:     z.number().min(0).max(10),
+  confidenceScore:  z.number().min(0).max(10),
 });
 export type CommunicationFeedbackOutput = z.infer<typeof CommunicationFeedbackOutputSchema>;
 
@@ -51,6 +51,8 @@ Analyse the student's speech carefully and provide:
 Be constructive, specific, and encouraging. Address the student directly.`,
 });
 
+const clamp = (n: number) => Math.min(10, Math.max(1, Math.round(n)));
+
 const communicationFeedbackFlow = ai.defineFlow(
   {
     name:         'communicationFeedbackFlow',
@@ -58,9 +60,32 @@ const communicationFeedbackFlow = ai.defineFlow(
     outputSchema: CommunicationFeedbackOutputSchema,
   },
   async (input) => {
-    const { output } = await feedbackPrompt(input);
-    if (!output) throw new Error('Failed to get feedback');
-    return output;
+    const MAX_RETRIES = 3;
+    let lastError: Error | null = null;
+
+    for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+      try {
+        const { output } = await withRetry(() => feedbackPrompt(input));
+        if (!output) throw new Error('Empty AI response');
+        return {
+          ...output,
+          clarityScore:    clamp(output.clarityScore),
+          grammarScore:    clamp(output.grammarScore),
+          confidenceScore: clamp(output.confidenceScore),
+        };
+      } catch (err: any) {
+        lastError = err;
+        const shouldRetry =
+          err?.message?.includes('503') ||
+          err?.message?.includes('Service Unavailable') ||
+          err?.message?.includes('429') ||
+          err?.message?.includes('Too Many Requests') ||
+          err?.message?.includes('output');
+        if (!shouldRetry || attempt === MAX_RETRIES) break;
+        await new Promise(r => setTimeout(r, 2000 * attempt));
+      }
+    }
+    throw lastError ?? new Error('Failed to get communication feedback');
   }
 );
 

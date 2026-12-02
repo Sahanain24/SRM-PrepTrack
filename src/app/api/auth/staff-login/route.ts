@@ -44,6 +44,7 @@ export async function POST(request: NextRequest) {
         name: user.name,
         role: user.role,
         email: user.email,
+        department:          user.department,
         assignedPrograms:    user.assignedPrograms,
         assignedDepartments: user.assignedDepartments,
       },

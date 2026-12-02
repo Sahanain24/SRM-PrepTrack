@@ -52,7 +52,7 @@ interface ScheduledExam {
   createdAt: string;
 }
 
-const PROGRAMS   = ['BCA', 'BCA(DS)', 'BCom', 'MSc(ADS)', 'MCom', 'MCA', 'MCA GenAI'];
+const PROGRAMS   = ['BCA', 'BCA(DS)', 'BSc CS', 'BCom', 'MSc(ADS)', 'MSc CS', 'MSc IT', 'MCom', 'MCA', 'MCA GenAI'];
 const YEARS      = [1, 2, 3, 4];
 const SECTIONS   = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'];
 const DIFFICULTIES = [

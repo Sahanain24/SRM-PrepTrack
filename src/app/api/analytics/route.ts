@@ -77,6 +77,18 @@ export async function GET(request: NextRequest) {
     const { searchParams } = new URL(request.url);
     const type = searchParams.get('type');
 
+    // Restrict self-assessment charts to active students (optionally of given programs, e.g. for a CS HOD)
+    // so their totals tally with the dashboard's student count.
+    const programs = (searchParams.get('programs') || '').split(',').map(p => p.trim()).filter(Boolean);
+    const activeStudentScope = [
+      { $lookup: { from: 'users', localField: 'userId', foreignField: '_id', as: '_u' } },
+      { $match: {
+        '_u.role': 'student', '_u.isActive': true,
+        ...(programs.length ? { '_u.program': { $in: programs } } : {}),
+      } },
+      { $project: { _u: 0 } },
+    ];
+
     // ── summary ───────────────────────────────────────────────────────────────
     if (type === 'summary') {
       // Get active student IDs, then scope everything to those IDs
@@ -84,8 +96,8 @@ export async function GET(request: NextRequest) {
       const activeIds      = activeStudents.map((s: any) => s._id);
       const totalStudents  = activeIds.length;
 
-      const [totalAssessed, agg] = await Promise.all([
-        SelfAssessment.countDocuments({ userId: { $in: activeIds } }),
+      const [assessedIds, agg] = await Promise.all([
+        SelfAssessment.distinct('userId', { userId: { $in: activeIds } }),
         SelfAssessment.aggregate([
           { $match: { userId: { $in: activeIds } } },
           {
@@ -101,6 +113,7 @@ export async function GET(request: NextRequest) {
       ]);
 
       const s = agg[0] || {};
+      const totalAssessed = assessedIds.length;
 
       return NextResponse.json({
         totalAssessments: totalAssessed,
@@ -111,6 +124,8 @@ export async function GET(request: NextRequest) {
         avgCGPA:          +(s.avgCGPA  || 0).toFixed(2),
         highReadiness:    s.highCount  || 0,
         lowReadiness:     s.lowCount   || 0,
+        // Lets dashboards list exactly who is assessed / pending (and scope counts for HODs)
+        assessedUserIds:  assessedIds.map((id: any) => id.toString()),
       });
     }
 
@@ -137,6 +152,7 @@ export async function GET(request: NextRequest) {
     // ── skill-heatmap ─────────────────────────────────────────────────────────
     if (type === 'skill-heatmap') {
       const data = await SelfAssessment.aggregate([
+        ...activeStudentScope,
         { $match: { 'sectionA.program': { $exists: true, $ne: '' } } },
         {
           $group: {
@@ -161,6 +177,7 @@ export async function GET(request: NextRequest) {
     // ── career-aspirations ────────────────────────────────────────────────────
     if (type === 'career-aspirations') {
       const data = await SelfAssessment.aggregate([
+        ...activeStudentScope,
         { $match: { 'sectionA.careerAspiration': { $exists: true, $ne: '' } } },
         {
           $group: {
@@ -176,6 +193,7 @@ export async function GET(request: NextRequest) {
     // ── training-demand ───────────────────────────────────────────────────────
     if (type === 'training-demand') {
       const data = await SelfAssessment.aggregate([
+        ...activeStudentScope,
         { $unwind: '$sectionE.trainingNeeds' },
         { $match: { 'sectionE.trainingNeeds': { $ne: '' } } },
         {

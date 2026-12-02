@@ -21,13 +21,16 @@ interface Problem {
 interface CodingTest {
   _id: string; title: string; description?: string; durationMins: number; problems: Problem[];
 }
+// Languages a student can pick, in dropdown order
 const LANGUAGE_SKELETONS: Record<string, string> = {
-  javascript: `function main() {\n  // your code here\n}\n\nmain();\n`,
-  python:     `def main():\n    # your code here\n    pass\n\nmain()\n`,
-  java:       `public class Main {\n    public static void main(String[] args) {\n        // your code here\n    }\n}\n`,
-  cpp:        `#include <bits/stdc++.h>\nusing namespace std;\n\nint main() {\n    // your code here\n    return 0;\n}\n`,
   c:          `#include <stdio.h>\n\nint main() {\n    // your code here\n    return 0;\n}\n`,
+  cpp:        `#include <bits/stdc++.h>\nusing namespace std;\n\nint main() {\n    // your code here\n    return 0;\n}\n`,
+  java:       `public class Main {\n    public static void main(String[] args) {\n        // your code here\n    }\n}\n`,
+  python:     `def main():\n    # your code here\n    pass\n\nmain()\n`,
 };
+const LANGUAGE_LABELS: Record<string, string> = { c: 'C', cpp: 'C++', java: 'Java', python: 'Python' };
+// Older tests were saved with javascript, which is no longer offered
+const supportedLang = (lang?: string) => (lang && LANGUAGE_SKELETONS[lang] ? lang : 'python');
 
 interface Submission {
   _id: string; totalMarks: number; obtainedMarks: number;
@@ -54,6 +57,7 @@ export default function AttemptCodingTestPage() {
   const [violations, setViolations]   = useState(0);
   const [warning, setWarning]         = useState<string | null>(null);
   const MAX_VIOLATIONS = 3;
+  const [blockedMsg, setBlockedMsg]  = useState<string | null>(null);
   const submittingRef = useRef(false);
 
   useEffect(() => {
@@ -73,23 +77,28 @@ export default function AttemptCodingTestPage() {
         const initial: Record<string, string> = {};
         const initialLang: Record<string, string> = {};
         (tData.problems || []).forEach((p: Problem) => {
-          const lang = p.language || 'javascript';
+          const lang = supportedLang(p.language);
           initialLang[p.problemId] = lang;
-          initial[p.problemId] = LANGUAGE_SKELETONS[lang] || LANGUAGE_SKELETONS.javascript;
+          initial[p.problemId] = LANGUAGE_SKELETONS[lang];
         });
         setCode(initial);
         setSelectedLang(initialLang);
 
-        // Persist a per-student start time so refreshing doesn't reset the timer
-        const storageKey = `coding-test-start-${id}-${studentId}`;
-        let startedAt = Number(localStorage.getItem(storageKey));
-        if (!startedAt) {
-          startedAt = Date.now();
-          localStorage.setItem(storageKey, String(startedAt));
+        // The server owns the start time, so refreshes / other devices can't reset or corrupt the timer
+        const startRes = await fetch(`/api/coding-tests/${id}/start`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ studentId, tzOffsetMins: new Date().getTimezoneOffset() }),
+        });
+        const startData = await startRes.json();
+        if (!startRes.ok) {
+          setBlockedMsg(
+            startData.code === 'NOT_STARTED' && startData.opensAt
+              ? `This test opens at ${new Date(startData.opensAt).toLocaleString()}.`
+              : startData.error || 'Unable to start the test.'
+          );
+        } else {
+          setSecondsLeft(startData.secondsLeft);
         }
-        const totalSecs = (tData.durationMins || 0) * 60;
-        const elapsed = Math.floor((Date.now() - startedAt) / 1000);
-        setSecondsLeft(Math.max(0, totalSecs - elapsed));
       }
       setLoading(false);
     })();
@@ -117,12 +126,12 @@ export default function AttemptCodingTestPage() {
         body: JSON.stringify({
           studentId, studentName: user?.name, rollNumber: user?.rollNumber,
           program: user?.program, year: user?.year, section: user?.section, answers,
+          tzOffsetMins: new Date().getTimezoneOffset(),
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error);
       setSubmission(data);
-      localStorage.removeItem(`coding-test-start-${id}-${studentId}`);
       toast({ title: 'Test submitted!', description: `You scored ${data.obtainedMarks}/${data.totalMarks}.` });
     } catch (e: any) {
       submittingRef.current = false;
@@ -170,6 +179,17 @@ export default function AttemptCodingTestPage() {
   }
   if (!test) {
     return <div className="text-center py-20 text-slate-400">Test not found.</div>;
+  }
+
+  if (blockedMsg && !submission) {
+    return (
+      <div className="space-y-4 py-20 text-center">
+        <p className="text-slate-600">{blockedMsg}</p>
+        <Button variant="outline" onClick={() => router.push('/dashboard/coding-test')} className="rounded-xl">
+          <ArrowLeft className="h-3.5 w-3.5 mr-1.5" /> Back to Coding Tests
+        </Button>
+      </div>
+    );
   }
 
   const problem = test.problems[activeIdx];
@@ -325,7 +345,7 @@ export default function AttemptCodingTestPage() {
               <h2 className="text-lg font-bold text-slate-900">{problem.title}</h2>
               <Badge variant="outline" className="capitalize">{problem.difficulty}</Badge>
               <Badge variant="outline">{problem.marks} marks</Badge>
-              <Badge variant="outline">{selectedLang[problem.problemId] || problem.language}</Badge>
+              <Badge variant="outline">{LANGUAGE_LABELS[selectedLang[problem.problemId]]}</Badge>
             </div>
             <p className="text-sm text-slate-600 whitespace-pre-wrap">{problem.description}</p>
             {problem.testCases.filter(tc => !tc.hidden).length > 0 && (
@@ -352,12 +372,14 @@ export default function AttemptCodingTestPage() {
                 onChange={e => {
                   const lang = e.target.value;
                   setSelectedLang(prev => ({ ...prev, [problem.problemId]: lang }));
-                  setCode(prev => ({ ...prev, [problem.problemId]: LANGUAGE_SKELETONS[lang] || LANGUAGE_SKELETONS.javascript }));
+                  setCode(prev => ({ ...prev, [problem.problemId]: LANGUAGE_SKELETONS[lang] }));
                 }}
                 className="px-3 py-1.5 rounded-xl border border-slate-200 text-sm bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-400"
               >
                 {Object.keys(LANGUAGE_SKELETONS).map(lang => (
-                  <option key={lang} value={lang}>{lang.charAt(0).toUpperCase() + lang.slice(1)}</option>
+                  <option key={lang} value={lang}>
+                    {LANGUAGE_LABELS[lang]}
+                  </option>
                 ))}
               </select>
             </div>
@@ -367,8 +389,17 @@ export default function AttemptCodingTestPage() {
               onPaste={blockClipboard}
               onCopy={blockClipboard}
               onCut={blockClipboard}
+              onKeyDown={e => {
+                // Ctrl+Enter or Cmd+Enter → Run; plain Enter just inserts newline (default)
+                if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                  e.preventDefault();
+                  if (!running) runCode();
+                }
+                // Never let Enter bubble up to submit the test
+                if (e.key === 'Enter') e.stopPropagation();
+              }}
               className="rounded-xl min-h-72 font-mono text-sm"
-              placeholder={`Write your ${selectedLang[problem.problemId] || problem.language} code here...`}
+              placeholder={`Write your ${LANGUAGE_LABELS[selectedLang[problem.problemId]]} code here...`}
             />
             <Button type="button" variant="outline" onClick={runCode} disabled={running} className="gap-2 rounded-xl">
               {running ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}

@@ -19,6 +19,29 @@ const CommunicationHistorySchema = new mongoose.Schema({
     type: String,
     required: true,
   },
+  clarityScore: {
+    type: Number,
+    min: 1,
+    max: 10,
+  },
+  grammarScore: {
+    type: Number,
+    min: 1,
+    max: 10,
+  },
+  confidenceScore: {
+    type: Number,
+    min: 1,
+    max: 10,
+  },
+  overallScore: {
+    type: Number,
+    min: 0,
+    max: 100,
+  },
+  prompt: {
+    type: String,
+  },
   date: {
     type: Date,
     default: Date.now,

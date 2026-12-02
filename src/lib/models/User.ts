@@ -18,6 +18,7 @@ const UserSchema = new mongoose.Schema({
   year:     { type: Number },   // 1 | 2 | 3
   batch:    { type: String },   // e.g. '2022-2025'
   section:  { type: String },
+  cgpa:     { type: Number, min: 0, max: 10 },
 
   // Auth state
   isFirstLogin:             { type: Boolean, default: true },

@@ -24,7 +24,7 @@ const DEMO_USERS: Record<string, any> = {
   'dean@srmist.edu.in': { _id: 'demo-dean', id: 'demo-dean', name: 'Demo Dean', role: 'dean', email: 'dean@srmist.edu.in' },
 };
 
-const PROGRAMS = ['BCA', 'BCA(DS)', 'BCom', 'MSc(ADS)', 'MCom', 'MCA', 'MCA GenAI'];
+const PROGRAMS = ['BCA', 'BCA(DS)', 'BSc CS', 'BCom', 'MSc(ADS)', 'MSc CS', 'MSc IT', 'MCom', 'MCA', 'MCA GenAI'];
 const SECTIONS = ['A','B','C','D','E','F','G','H','I','J'];
 
 // ── Password strength helper ───────────────────────────────────────────────────

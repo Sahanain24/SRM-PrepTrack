@@ -20,7 +20,7 @@ import {
   Clock, Calendar, Users,
 } from 'lucide-react';
 
-const PROGRAMS    = ['BCA', 'BCA(DS)', 'BCom', 'MSc(ADS)', 'MCom', 'MCA', 'MCA GenAI'];
+const PROGRAMS    = ['BCA', 'BCA(DS)', 'BSc CS', 'BCom', 'MSc(ADS)', 'MSc CS', 'MSc IT', 'MCom', 'MCA', 'MCA GenAI'];
 const YEARS       = [1, 2, 3];
 const DIFFICULTIES = ['Easy', 'Medium', 'Hard'] as const;
 

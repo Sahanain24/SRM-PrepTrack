@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import connectDB from '@/lib/mongodb';
 import mongoose from 'mongoose';
 import { CommunicationHistory } from '@/lib/models/CommunicationHistory';
+import '@/lib/models/User'; // ensure User model is registered for populate
 
 export async function GET(request: NextRequest) {
   try {
@@ -23,9 +24,9 @@ export async function GET(request: NextRequest) {
     }
     
     return NextResponse.json(history);
-  } catch (error) {
-    console.error('Fetch communication history error:', error);
-    return NextResponse.json({ error: 'Failed to fetch communication history' }, { status: 500 });
+  } catch (error: any) {
+    console.error('Fetch communication history error:', error?.message, error?.stack);
+    return NextResponse.json({ error: 'Failed to fetch communication history', detail: error?.message }, { status: 500 });
   }
 }
 

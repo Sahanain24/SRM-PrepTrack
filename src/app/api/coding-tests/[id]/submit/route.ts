@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import connectDB from '@/lib/mongodb';
 import { CodingTest } from '@/lib/models/CodingTest';
 import { CodingTestSubmission } from '@/lib/models/CodingTestSubmission';
+import { CodingTestAttempt } from '@/lib/models/CodingTestAttempt';
+import { getTestWindow } from '@/lib/coding-test-window';
 import { runTestCases } from '@/lib/judge';
 
 // POST /api/coding-tests/[id]/submit — final submission, runs ALL test cases (incl. hidden) for every problem
@@ -18,6 +20,19 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
 
     const test = await CodingTest.findById(id).lean() as any;
     if (!test) return NextResponse.json({ error: 'Test not found' }, { status: 404 });
+
+    // Reject submissions well past the student's server-side deadline (60s grace for network/auto-submit).
+    const attempt = await CodingTestAttempt.findOne({ testId: id, studentId }).lean() as any;
+    if (attempt) {
+      const { closesAt } = getTestWindow(test, Number(body.tzOffsetMins) || 0);
+      const endsAt = Math.min(
+        new Date(attempt.startedAt).getTime() + (test.durationMins || 0) * 60_000,
+        closesAt ?? Infinity,
+      );
+      if (Date.now() > endsAt + 60_000) {
+        return NextResponse.json({ error: 'Time is up. This submission was received after the deadline.' }, { status: 403 });
+      }
+    }
 
     let totalMarks = 0;
     let obtainedMarks = 0;

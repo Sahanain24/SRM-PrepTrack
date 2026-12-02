@@ -300,17 +300,30 @@ export default function CommunicationPractice() {
         const userId = user._id || user.id;
         if (userId) {
           const { db } = await import('@/lib/mock-db');
+          const overall = Math.round((result.clarityScore + result.grammarScore + result.confidenceScore) / 3 * 10);
           await db.createCommunicationHistory({
             userId,
-            transcription:  result.transcription,
-            sentiment:      result.sentiment,
+            transcription:   result.transcription,
+            sentiment:       result.sentiment,
             overallFeedback: result.overallFeedback,
+            clarityScore:    result.clarityScore,
+            grammarScore:    result.grammarScore,
+            confidenceScore: result.confidenceScore,
+            overallScore:    overall,
+            prompt,
             date: new Date().toISOString(),
           }).catch(() => {});
         }
       }
     } catch (e: any) {
-      setSpeechError('AI analysis failed. Please try again.');
+      const msg = e?.message || '';
+      if (msg.includes('429') || msg.includes('Too Many Requests')) {
+        setSpeechError('AI is busy right now. Please wait a moment and try again.');
+      } else if (msg.includes('503') || msg.includes('Service Unavailable')) {
+        setSpeechError('AI service is temporarily unavailable. Please try again in a few seconds.');
+      } else {
+        setSpeechError('AI analysis failed. Please try again.');
+      }
       setPhase('idle');
     }
   };

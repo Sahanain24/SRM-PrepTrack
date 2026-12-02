@@ -17,7 +17,7 @@ import {
   Code2, Plus, Trash2, Loader2, Users, RefreshCw, ArrowRight, Sparkles,
 } from 'lucide-react';
 
-const PROGRAMS = ['BCA', 'BCA(DS)', 'BCom', 'MSc(ADS)', 'MCom', 'MCA', 'MCA GenAI'];
+const PROGRAMS = ['BCA', 'BCA(DS)', 'BSc CS', 'BCom', 'MSc(ADS)', 'MSc CS', 'MSc IT', 'MCom', 'MCA', 'MCA GenAI'];
 const YEARS    = [1, 2, 3, 4];
 const SECTIONS = ['A','B','C','D','E','F','G','H','I','J'];
 
@@ -37,7 +37,7 @@ interface CodingTestSummary {
 function emptyProblem(): Problem {
   return {
     problemId: `p${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    title: '', description: '', difficulty: 'medium', language: 'javascript',
+    title: '', description: '', difficulty: 'medium', language: 'python',
     starterCode: '', marks: 10,
     testCases: [{ input: '', expectedOutput: '', hidden: false }],
   };
@@ -135,7 +135,7 @@ export default function TeacherCodingTestPage() {
       const generated: Problem[] = output.problems.map(p => ({
         problemId: `p${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         title: p.title, description: p.description, difficulty: p.difficulty,
-        language: 'javascript', starterCode: p.starterCode, marks: p.marks,
+        language: 'python', starterCode: p.starterCode, marks: p.marks,
         testCases: p.testCases.map(tc => ({ input: tc.input, expectedOutput: tc.expectedOutput, hidden: tc.hidden })),
       }));
 
