@@ -1,6 +1,8 @@
 // Code execution via Judge0 CE public instance (https://ce.judge0.com)
 // No API key required for reasonable usage.
 
+import { compareLineByLine, type LineMismatch } from '@/lib/output-compare';
+
 const JUDGE0_URL = 'https://ce.judge0.com/submissions?base64_encoded=true&wait=true';
 const TIMEOUT_MS = 15000;
 
@@ -9,10 +11,23 @@ const TIMEOUT_MS = 15000;
 const encode = (s: string) => Buffer.from(s, 'utf-8').toString('base64');
 const decode = (s?: string | null) => (s ? Buffer.from(s, 'base64').toString('utf-8') : '');
 
+// LeetCode-style verdicts. "Judge Error" means the grader itself failed (network, Judge0
+// outage), not the student's code.
+export type Verdict =
+  | 'Accepted'
+  | 'Wrong Answer'
+  | 'Time Limit Exceeded'
+  | 'Runtime Error'
+  | 'Compilation Error'
+  | 'Judge Error';
+
 export interface RunResult {
   stdout: string;
   stderr: string;
   error: string | null;
+  verdict: Exclude<Verdict, 'Accepted' | 'Wrong Answer'> | null; // null = ran to completion
+  timeMs: number | null;
+  memoryKb: number | null;
 }
 
 // Judge0 CE language IDs. New coding tests offer C, C++, Java and Python;
@@ -25,9 +40,12 @@ const LANG_ID: Record<string, number> = {
   c:          50,  // C (GCC 9.2.0)
 };
 
+const CPU_TIME_LIMIT_S = 5;
+
 export async function runCode(language: string, code: string, stdin: string): Promise<RunResult> {
   const langId = LANG_ID[language];
-  if (!langId) return { stdout: '', stderr: '', error: `Unsupported language: ${language}` };
+  const base = { stdout: '', stderr: '', timeMs: null, memoryKb: null };
+  if (!langId) return { ...base, error: `Unsupported language: ${language}`, verdict: 'Judge Error' };
 
   try {
     const res = await fetch(JUDGE0_URL, {
@@ -37,7 +55,7 @@ export async function runCode(language: string, code: string, stdin: string): Pr
         source_code:      encode(code),
         language_id:      langId,
         stdin:            encode(stdin || ''),
-        cpu_time_limit:   5,
+        cpu_time_limit:   CPU_TIME_LIMIT_S,
         memory_limit:     128000,
       }),
       signal: AbortSignal.timeout(TIMEOUT_MS),
@@ -45,7 +63,7 @@ export async function runCode(language: string, code: string, stdin: string): Pr
 
     if (!res.ok) {
       const text = await res.text();
-      return { stdout: '', stderr: '', error: `Judge0 error (${res.status}): ${text.slice(0, 200)}` };
+      return { ...base, error: `Judge0 error (${res.status}): ${text.slice(0, 200)}`, verdict: 'Judge Error' };
     }
 
     const data = await res.json();
@@ -55,56 +73,106 @@ export async function runCode(language: string, code: string, stdin: string): Pr
     const compileOutput  = decode(data.compile_output);
     const statusId       = data.status?.id;
     const statusDesc     = data.status?.description || '';
+    const timeMs         = data.time != null ? Math.round(parseFloat(data.time) * 1000) : null;
+    const memoryKb       = data.memory != null ? Number(data.memory) : null;
+    const out = { stdout, stderr, timeMs, memoryKb };
 
-    // Status IDs: 3=Accepted, 5=TLE, 6=Compilation Error, 11-15=Runtime Error
+    // Status IDs: 3=Accepted, 5=TLE, 6=Compilation Error, 7-12=Runtime Error, 13-14=Judge0 internal
     if (statusId === 5) {
-      return { stdout, stderr, error: 'Time limit exceeded' };
+      return { ...out, error: 'Time limit exceeded', verdict: 'Time Limit Exceeded' };
     }
     if (statusId === 6) {
-      return { stdout, stderr: compileOutput, error: compileOutput.trim() || 'Compilation error' };
+      return { ...out, stderr: compileOutput, error: compileOutput.trim() || 'Compilation error', verdict: 'Compilation Error' };
+    }
+    if (statusId === 13 || statusId === 14) {
+      return { ...out, error: statusDesc || 'Judge error', verdict: 'Judge Error' };
     }
     if (statusId && statusId >= 7) {
-      // Runtime error family
       const detail = stderr.trim() || compileOutput.trim() || statusDesc;
-      return { stdout, stderr, error: detail || 'Runtime error' };
+      return { ...out, error: detail || 'Runtime error', verdict: 'Runtime Error' };
     }
 
-    return { stdout, stderr, error: null };
+    return { ...out, error: null, verdict: null };
   } catch (e: any) {
     if (e.name === 'TimeoutError' || e.name === 'AbortError') {
-      return { stdout: '', stderr: '', error: 'Time limit exceeded' };
+      return { ...base, error: 'Time limit exceeded', verdict: 'Time Limit Exceeded' };
     }
-    return { stdout: '', stderr: '', error: e.message };
+    return { ...base, error: e.message, verdict: 'Judge Error' };
   }
 }
 
-// Normalize output: unify line endings, trim each line, drop blank trailing lines
-function normalize(s: string): string {
-  return s
-    .replace(/\r\n/g, '\n')
-    .replace(/\r/g, '\n')
-    .split('\n')
-    .map(l => l.trimEnd())
-    .join('\n')
-    .trim();
+export interface CaseResult {
+  verdict: Verdict;
+  passed: boolean;
+  output: string;
+  error: string | null;
+  timeMs: number | null;
+  memoryKb: number | null;
+  mismatch: LineMismatch | null;
+}
+
+export interface TestRunSummary {
+  verdict: Verdict;              // first non-Accepted verdict, like LeetCode
+  passedCount: number;
+  totalCount: number;
+  firstFailedIndex: number | null;
+  runtimeMs: number | null;      // slowest case
+  memoryKb: number | null;       // peak across cases
+  compileError: string | null;
+  details: CaseResult[];
 }
 
 export async function runTestCases(
   language: string,
   code: string,
   testCases: { input: string; expectedOutput: string }[]
-): Promise<{ passedCount: number; totalCount: number; details: { passed: boolean; output: string; error: string | null }[] }> {
-  const details: { passed: boolean; output: string; error: string | null }[] = [];
-  let passedCount = 0;
+): Promise<TestRunSummary> {
+  const details: CaseResult[] = [];
+  let compileError: string | null = null;
 
   for (const tc of testCases) {
-    const result   = await runCode(language, code, tc.input || '');
-    const actual   = normalize(result.stdout || '');
-    const expected = normalize(tc.expectedOutput || '');
-    const passed   = !result.error && actual === expected;
-    if (passed) passedCount++;
-    details.push({ passed, output: result.stdout, error: result.error || (result.stderr.trim() || null) });
+    // A compile error is the same for every input, so don't re-submit the code.
+    if (compileError !== null) {
+      details.push({ verdict: 'Compilation Error', passed: false, output: '', error: compileError, timeMs: null, memoryKb: null, mismatch: null });
+      continue;
+    }
+
+    const result = await runCode(language, code, tc.input || '');
+    if (result.verdict === 'Compilation Error') compileError = result.error || 'Compilation error';
+
+    let verdict: Verdict;
+    let mismatch: LineMismatch | null = null;
+    if (result.verdict) {
+      verdict = result.verdict;
+    } else {
+      mismatch = compareLineByLine(tc.expectedOutput || '', result.stdout || '');
+      verdict = mismatch ? 'Wrong Answer' : 'Accepted';
+    }
+
+    details.push({
+      verdict,
+      passed: verdict === 'Accepted',
+      output: result.stdout,
+      error: result.error || (result.stderr.trim() || null),
+      timeMs: result.timeMs,
+      memoryKb: result.memoryKb,
+      mismatch,
+    });
   }
 
-  return { passedCount, totalCount: testCases.length, details };
+  const passedCount = details.filter(d => d.passed).length;
+  const firstFailed = details.findIndex(d => !d.passed);
+  const times = details.map(d => d.timeMs).filter((t): t is number => t != null);
+  const mems  = details.map(d => d.memoryKb).filter((m): m is number => m != null);
+
+  return {
+    verdict: firstFailed === -1 ? 'Accepted' : details[firstFailed].verdict,
+    passedCount,
+    totalCount: testCases.length,
+    firstFailedIndex: firstFailed === -1 ? null : firstFailed,
+    runtimeMs: times.length ? Math.max(...times) : null,
+    memoryKb: mems.length ? Math.max(...mems) : null,
+    compileError,
+    details,
+  };
 }

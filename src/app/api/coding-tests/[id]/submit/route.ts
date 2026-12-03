@@ -6,6 +6,9 @@ import { CodingTestAttempt } from '@/lib/models/CodingTestAttempt';
 import { getTestWindow } from '@/lib/coding-test-window';
 import { runTestCases } from '@/lib/judge';
 
+// Keep stored outputs/errors bounded (a runaway print loop shouldn't bloat the document)
+const clip = (s: string, max = 4000) => (s.length > max ? s.slice(0, max) + '\n… (truncated)' : s);
+
 // POST /api/coding-tests/[id]/submit — final submission, runs ALL test cases (incl. hidden) for every problem
 export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -44,11 +47,35 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       const code = ans?.code || '';
       const language = ans?.language || problem.language;
 
+      const testCases = problem.testCases || [];
+      const totalCount = testCases.length;
       let passedCount = 0;
-      const totalCount = (problem.testCases || []).length;
+      let verdict = 'Not Attempted';
+      let runtimeMs: number | null = null;
+      let memoryKb: number | null = null;
+      let compileError: string | null = null;
+      let cases: any[] = [];
+
       if (code.trim() && totalCount > 0) {
-        const result = await runTestCases(language, code, problem.testCases);
-        passedCount = result.passedCount;
+        const result = await runTestCases(language, code, testCases);
+        passedCount  = result.passedCount;
+        verdict      = result.verdict;
+        runtimeMs    = result.runtimeMs;
+        memoryKb     = result.memoryKb;
+        compileError = result.compileError ? clip(result.compileError) : null;
+        cases = result.details.map((d, i) => {
+          const hidden = !!testCases[i].hidden;
+          const base = { verdict: d.verdict, hidden, timeMs: d.timeMs, memoryKb: d.memoryKb };
+          if (hidden) return base;
+          return {
+            ...base,
+            input:          clip(testCases[i].input || ''),
+            expectedOutput: clip(testCases[i].expectedOutput || ''),
+            output:         clip(d.output || ''),
+            error:          d.error ? clip(d.error) : undefined,
+            mismatch:       d.mismatch || undefined,
+          };
+        });
       }
 
       const marksAwarded = totalCount > 0 ? Math.round((passedCount / totalCount) * (problem.marks || 0)) : 0;
@@ -57,6 +84,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       evaluated.push({
         problemId: problem.problemId,
         code, language, passedCount, totalCount, marksAwarded,
+        verdict, runtimeMs, memoryKb, compileError, cases,
       });
     }
 

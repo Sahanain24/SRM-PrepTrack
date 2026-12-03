@@ -5,6 +5,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { VerdictBadge } from '@/components/coding-verdict';
 import {
   Code2, Loader2, RefreshCw, ArrowLeft, Trophy,
 } from 'lucide-react';
@@ -15,7 +16,7 @@ interface CodingTest {
 interface Submission {
   _id: string; studentName: string; rollNumber: string; program: string; year: number; section: string;
   totalMarks: number; obtainedMarks: number; submittedAt: string;
-  answers: { problemId: string; passedCount: number; totalCount: number; marksAwarded: number }[];
+  answers: { problemId: string; passedCount: number; totalCount: number; marksAwarded: number; verdict?: string }[];
 }
 
 function fmtDt(iso: string) {
@@ -94,8 +95,9 @@ export default function CodingTestResultsPage() {
                     {r.answers.map(a => {
                       const p = test?.problems.find(x => x.problemId === a.problemId);
                       return (
-                        <span key={a.problemId} className="px-2 py-0.5 rounded-full bg-slate-100">
+                        <span key={a.problemId} className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-slate-100">
                           {p?.title || a.problemId}: {a.marksAwarded}/{p?.marks ?? 0} ({a.passedCount}/{a.totalCount} tests)
+                          {a.verdict && <VerdictBadge verdict={a.verdict} className="text-[10px] px-1.5" />}
                         </span>
                       );
                     })}

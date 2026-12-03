@@ -6,10 +6,11 @@ import { getCurrentUser } from '@/lib/mock-db';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/hooks/use-toast';
+import { CodeEditor } from '@/components/code-editor';
+import { ResultPanel, VerdictBadge, type CaseView } from '@/components/coding-verdict';
 import {
-  Code2, Loader2, Play, Send, CheckCircle2, XCircle, ArrowLeft, ArrowRight, Timer, Circle, CircleDot, AlertTriangle,
+  Code2, Loader2, Play, Send, CheckCircle2, ArrowLeft, ArrowRight, Timer, Circle, CircleDot, AlertTriangle,
 } from 'lucide-react';
 
 interface TestCase { input: string; expectedOutput: string; hidden: boolean; }
@@ -34,7 +35,11 @@ const supportedLang = (lang?: string) => (lang && LANGUAGE_SKELETONS[lang] ? lan
 
 interface Submission {
   _id: string; totalMarks: number; obtainedMarks: number;
-  answers: { problemId: string; code: string; passedCount: number; totalCount: number; marksAwarded: number }[];
+  answers: {
+    problemId: string; code: string; language?: string; passedCount: number; totalCount: number; marksAwarded: number;
+    // Present on submissions graded with LeetCode-style evaluation
+    verdict?: string; runtimeMs?: number | null; memoryKb?: number | null; compileError?: string | null; cases?: CaseView[];
+  }[];
 }
 
 export default function AttemptCodingTestPage() {
@@ -203,7 +208,7 @@ export default function AttemptCodingTestPage() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error);
-      setRunResults(prev => ({ ...prev, [problem.problemId]: data }));
+      setRunResults(prev => ({ ...prev, [problem.problemId]: { ...data, runAt: Date.now() } }));
     } catch (e: any) {
       toast({ title: 'Run failed', description: e.message, variant: 'destructive' });
     } finally { setRunning(false); }
@@ -252,14 +257,25 @@ export default function AttemptCodingTestPage() {
             const a = submission.answers.find(x => x.problemId === p.problemId);
             return (
               <Card key={p.problemId} className="border-slate-200">
-                <CardContent className="pt-4 pb-4">
+                <CardContent className="pt-4 pb-4 space-y-3">
                   <div className="flex items-center justify-between flex-wrap gap-2">
-                    <p className="font-semibold text-slate-900">{p.title}</p>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <p className="font-semibold text-slate-900">{p.title}</p>
+                      {a?.verdict && <VerdictBadge verdict={a.verdict} />}
+                    </div>
                     <Badge className="bg-emerald-100 text-emerald-700">
                       {a?.marksAwarded ?? 0}/{p.marks} marks · {a?.passedCount ?? 0}/{a?.totalCount ?? p.testCases.length} test cases passed
                     </Badge>
                   </div>
-                  <pre className="mt-2 p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs overflow-x-auto font-mono">{a?.code}</pre>
+                  {a?.verdict && a.verdict !== 'Not Attempted' && (
+                    <ResultPanel
+                      result={{
+                        verdict: a.verdict, passedCount: a.passedCount, totalCount: a.totalCount,
+                        runtimeMs: a.runtimeMs, memoryKb: a.memoryKb, compileError: a.compileError, cases: a.cases,
+                      }}
+                    />
+                  )}
+                  <pre className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs overflow-x-auto font-mono">{a?.code}</pre>
                 </CardContent>
               </Card>
             );
@@ -383,9 +399,11 @@ export default function AttemptCodingTestPage() {
                 ))}
               </select>
             </div>
-            <Textarea
+            <CodeEditor
+              key={`${problem.problemId}-${selectedLang[problem.problemId]}`}
               value={code[problem.problemId] ?? ''}
-              onChange={e => setCode(c => ({ ...c, [problem.problemId]: e.target.value }))}
+              onChange={v => setCode(c => ({ ...c, [problem.problemId]: v }))}
+              language={selectedLang[problem.problemId] || problem.language}
               onPaste={blockClipboard}
               onCopy={blockClipboard}
               onCut={blockClipboard}
@@ -398,30 +416,26 @@ export default function AttemptCodingTestPage() {
                 // Never let Enter bubble up to submit the test
                 if (e.key === 'Enter') e.stopPropagation();
               }}
-              className="rounded-xl min-h-72 font-mono text-sm"
               placeholder={`Write your ${LANGUAGE_LABELS[selectedLang[problem.problemId]]} code here...`}
             />
-            <Button type="button" variant="outline" onClick={runCode} disabled={running} className="gap-2 rounded-xl">
-              {running ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
-              Run on Sample Test Cases
-            </Button>
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <Button type="button" variant="outline" onClick={runCode} disabled={running} className="gap-2 rounded-xl">
+                {running ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
+                Run on Sample Test Cases
+              </Button>
+              <span className="text-[11px] text-slate-400">Ctrl+Enter to run · Tab / Shift+Tab to indent</span>
+            </div>
 
             {runResult && (
-              <div className="space-y-2">
-                <p className="text-sm font-semibold text-slate-700">
-                  {runResult.passedCount}/{runResult.totalCount} sample test case(s) passed
-                </p>
-                {runResult.details.map((d: any, i: number) => (
-                  <div key={i} className={`p-2 rounded-xl border text-xs font-mono space-y-1 ${d.passed ? 'bg-green-50 border-green-200' : 'bg-red-50 border-red-200'}`}>
-                    <div className="flex items-center gap-1.5 font-semibold">
-                      {d.passed ? <CheckCircle2 className="h-3.5 w-3.5 text-green-600" /> : <XCircle className="h-3.5 w-3.5 text-red-500" />}
-                      Test Case {i + 1}
-                    </div>
-                    <div><span className="text-slate-400">Output: </span>{d.output || '(empty)'}</div>
-                    {d.error && <div className="text-red-500">Error: {d.error}</div>}
-                  </div>
-                ))}
-              </div>
+              <ResultPanel
+                key={`${problem.problemId}-${runResult.runAt}`}
+                title="Sample test result"
+                result={{
+                  verdict: runResult.verdict, passedCount: runResult.passedCount, totalCount: runResult.totalCount,
+                  runtimeMs: runResult.runtimeMs, memoryKb: runResult.memoryKb, compileError: runResult.compileError,
+                  cases: runResult.details,
+                }}
+              />
             )}
           </CardContent>
         </Card>

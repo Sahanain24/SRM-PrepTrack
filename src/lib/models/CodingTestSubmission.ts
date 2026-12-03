@@ -16,6 +16,31 @@ const CodingTestSubmissionSchema = new mongoose.Schema({
     passedCount:  { type: Number, default: 0 },
     totalCount:   { type: Number, default: 0 },
     marksAwarded: { type: Number, default: 0 },
+
+    // LeetCode-style evaluation
+    verdict:      { type: String, default: 'Not Attempted' }, // Accepted / Wrong Answer / ... / Not Attempted
+    runtimeMs:    { type: Number, default: null },
+    memoryKb:     { type: Number, default: null },
+    compileError: { type: String, default: null },
+    cases: [{
+      _id:      false,
+      verdict:  { type: String },
+      hidden:   { type: Boolean, default: false },
+      timeMs:   { type: Number, default: null },
+      memoryKb: { type: Number, default: null },
+      // Only stored for visible (sample) cases, so hidden test data is never exposed
+      input:          { type: String },
+      expectedOutput: { type: String },
+      output:         { type: String },
+      error:          { type: String },
+      mismatch: {
+        line:          { type: Number },
+        expected:      { type: String, default: null },
+        actual:        { type: String, default: null },
+        expectedLines: { type: Number },
+        actualLines:   { type: Number },
+      },
+    }],
   }],
 
   totalMarks:    { type: Number, default: 0 },
